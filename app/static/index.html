@@ -1,0 +1,808 @@
+<!doctype html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Nagielbaum Gym</title>
+<style>
+:root{--bg:#e8edf0;--ink:#172233;--mut:#586a7d;--card:#fff;--line:#cbd5dc;--acc:#2f4bff;--on-acc:#fff;--err:#b42318;--ok:#157f4b;color-scheme:light dark}
+@media (prefers-color-scheme:dark){:root{--bg:#0f1722;--ink:#e8eef5;--mut:#93a3b6;--card:#182233;--line:#2a374b;--acc:#8a98ff;--on-acc:#0f1722;--err:#ff8a80;--ok:#5fd39b}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 "Avenir Next","Segoe UI Variable","Segoe UI",system-ui,sans-serif}
+main{max-width:1100px;margin:0 auto;padding:20px 16px 48px}
+h1{margin:0;font-size:1.7rem;font-weight:800;letter-spacing:-.03em}
+.top{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px;margin-bottom:14px}
+.auth{max-width:360px;display:grid;gap:10px;margin-top:16px}
+#menu{width:min(380px,100%)}
+details.bf{border:1px solid var(--line);border-radius:10px;background:var(--card);padding:10px 12px;margin-bottom:16px}
+details.bf summary{cursor:pointer;font-weight:600}
+.body{display:flex;justify-content:center;gap:20px;margin-top:10px}
+.body figure{margin:0;text-align:center;color:var(--mut);font-size:.8rem}
+.body svg{height:250px;width:auto;display:block}
+.silh{fill:var(--line);opacity:.55}
+.zone{fill:var(--line);stroke:var(--card);stroke-width:1;cursor:pointer;transition:fill .12s}
+.zone:hover{fill:var(--mut)}
+.zone.on{fill:var(--acc)}
+.zchips{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+.meta .bp{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tiles{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.tile{padding:10px 6px;border:1px solid var(--line);border-radius:10px;background:var(--card);text-align:center}
+.tile b{display:block;font-size:1.8rem;line-height:1.1;font-weight:800}
+.tile small{color:var(--mut)}
+.weeks{display:flex;align-items:flex-end;gap:4px;height:150px;margin-top:6px}
+.wk{flex:1;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;gap:2px;height:100%;font-size:.72rem;color:var(--mut)}
+.wk i{display:block;width:100%;background:var(--line);border-radius:4px 4px 0 0}
+.wk.cur i{background:var(--acc)}
+.wk b{color:var(--ink);font-size:.8rem}
+.hrow{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 0;border-bottom:1px solid var(--line)}
+.hrow small{color:var(--mut);display:block}
+input,textarea,select,button{font:inherit;color:inherit}
+input,textarea,select{width:100%;padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:var(--card)}
+textarea{resize:vertical;min-height:92px}
+:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+button{cursor:pointer;border:1px solid var(--line);background:var(--card);border-radius:8px;padding:10px 16px;font-weight:600}
+button.primary{background:var(--acc);color:var(--on-acc);border-color:var(--acc)}
+button.danger{color:var(--err)}
+.add{display:flex;gap:8px}
+.add input{flex:1}
+#msg{min-height:1.4em;margin:6px 0 14px;color:var(--err);font-size:.92rem}
+.tools{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:16px}
+.tools input{max-width:240px}
+.chip{padding:5px 12px;border-radius:99px;font-size:.88rem;font-weight:500}
+.chip[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:14px}
+.card{padding:0;text-align:left;overflow:hidden;border-radius:12px;display:flex;flex-direction:column}
+.thumb{aspect-ratio:4/5;background:var(--line);display:grid;place-items:center;color:var(--mut);font-size:.9rem;text-align:center;padding:8px}
+.thumb img{width:100%;height:100%;object-fit:cover;display:block}
+.meta{padding:10px 12px 12px}
+.meta b{display:block;font-weight:700;line-height:1.25;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.meta small{color:var(--mut)}
+.err{color:var(--err)}
+.empty{grid-column:1/-1;padding:40px 12px;color:var(--mut);text-align:center}
+dialog{width:min(720px,100%);max-height:100dvh;border:0;border-radius:14px;padding:0;background:var(--bg);color:var(--ink)}
+dialog::backdrop{background:rgba(10,16,26,.6)}
+.sheet{padding:16px;display:grid;gap:12px}
+.sheet video{width:100%;max-height:50dvh;background:#000;border-radius:10px;position:sticky;top:0;z-index:2}
+label{display:grid;gap:4px;font-weight:600;font-size:.92rem}
+.row{display:flex;gap:8px;flex-wrap:wrap}
+.row>*{flex:1}
+details{color:var(--mut);font-size:.92rem}
+details p{white-space:pre-wrap;margin:8px 0 0}
+.steps{display:grid;gap:8px}
+.step{display:grid;gap:6px;padding:10px;border:1px solid var(--line);border-radius:10px;background:var(--card)}
+.step input,.step select{padding:8px 10px}
+.spec{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.spec .t{width:5rem;flex:none}
+.spec .lbl{color:var(--mut);font-size:.85rem}
+.spec .n{width:4.5rem;flex:none}
+.spec select{flex:1;min-width:0}
+.spec button{padding:6px 10px}
+a{color:var(--acc)}
+#wo{width:100%;height:100dvh;max-width:none;max-height:none;margin:0;border:0;border-radius:0;padding:0;background:#0f1722;color:#e8eef5}
+#wo[open]{display:flex;flex-direction:column}
+#wo button{background:transparent;color:#e8eef5;border-color:#2a374b}
+.wo-top{display:flex;gap:10px;align-items:center;padding:calc(10px + env(safe-area-inset-top)) 12px 10px}
+.segs{flex:1;display:flex;gap:4px}
+.segs i{flex:1;height:6px;border-radius:3px;background:#2a374b}
+.segs i.on{background:#8a98ff}
+.segs i.cur{background:#e8eef5}
+#woVid{width:100%;flex:1 1 0;min-height:0;object-fit:contain;background:#000}
+.wo-body{padding:14px 16px 6px;text-align:center}
+#woCount{font-size:1.15rem;font-weight:700}
+#woName{margin:2px 0 6px;font-size:1.4rem;font-weight:700;line-height:1.25}
+#woSet{min-height:1.4em;color:#93a3b6;font-weight:600}
+#woBig{font-size:clamp(5rem,26vw,9rem);font-weight:800;line-height:1;letter-spacing:-.04em;font-variant-numeric:tabular-nums}
+#woUnit{font-size:1.1rem;color:#93a3b6}
+.bar{height:6px;max-width:320px;margin:10px auto 0;border-radius:3px;background:#2a374b;overflow:hidden}
+.bar i{display:block;height:100%;width:0;background:#8a98ff}
+.wo-actions{display:grid;gap:8px;padding:8px 16px calc(16px + env(safe-area-inset-bottom))}
+#wo #woMain{padding:18px;font-size:1.25rem;border-radius:14px;background:#8a98ff;color:#0f1722;border-color:#8a98ff}
+#wo #woMain:disabled{opacity:.55}
+@media (prefers-reduced-motion:no-preference){button{transition:transform .08s}button:active{transform:scale(.97)}}
+</style>
+</head>
+<body>
+<main id="appView" hidden>
+  <div class="top"><h1>Nagielbaum Gym</h1><div class="row" style="flex:0 1 auto"><button id="histBtn">Historia</button><button id="acctBtn" aria-label="Konto"></button></div></div>
+  <form class="add" id="addForm">
+    <input id="url" type="url" required placeholder="Wklej link do filmu z Instagrama" aria-label="Link do filmu">
+    <button class="primary">Dodaj</button>
+  </form>
+  <div id="msg" role="status"></div>
+  <div class="tools">
+    <input id="search" type="search" placeholder="Szukaj ćwiczenia" aria-label="Szukaj ćwiczenia">
+    <span id="tags" class="row" style="flex:0 1 auto"></span>
+  </div>
+  <details class="bf" id="bodyFilter">
+    <summary>Filtruj po partiach ciała <span id="bfCount"></span></summary>
+    <div id="bpFilter"></div>
+    <div class="row" style="margin-top:10px"><button id="bfMode" type="button"></button><button id="bfClear" type="button">Wyczyść</button></div>
+  </details>
+  <div class="grid" id="grid"></div>
+</main>
+
+<main id="authView" hidden>
+  <h1>Nagielbaum Gym</h1>
+  <form class="auth" id="authForm">
+    <p id="authHint" style="margin:0;color:var(--mut)"></p>
+    <label>Login<input id="aUser" autocomplete="username" required></label>
+    <label>Hasło<input id="aPass" type="password" autocomplete="current-password" required></label>
+    <div id="authMsg" class="err" role="alert"></div>
+    <button class="primary" id="authBtn"></button>
+  </form>
+</main>
+
+<dialog id="menu"><div class="sheet" id="menuSheet"></div></dialog>
+<dialog id="acct"><div class="sheet" id="acctSheet"></div></dialog>
+<dialog id="hist"><div class="sheet" id="histSheet"></div></dialog>
+
+<dialog id="dlg">
+  <div class="sheet" id="sheet"></div>
+</dialog>
+
+<dialog id="wo">
+  <div class="wo-top">
+    <button id="woExit">Zakończ</button>
+    <div class="segs" id="woSegs" aria-hidden="true"></div>
+    <button id="woSound">Dźwięk: wył.</button>
+  </div>
+  <video id="woVid" playsinline muted></video>
+  <div class="wo-body">
+    <div id="woCount"></div>
+    <h2 id="woName"></h2>
+    <div id="woCard">
+      <div id="woSet"></div>
+      <div id="woBig"></div>
+      <div id="woUnit"></div>
+      <div class="bar"><i id="woBar"></i></div>
+    </div>
+  </div>
+  <div class="wo-actions">
+    <button id="woMain"></button>
+    <div class="row" id="woNav"><button id="woPrev">Wstecz</button><button id="woSkip">Pomiń ćwiczenie</button></div>
+  </div>
+</dialog>
+
+<script>
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const UNIT = {reps: 'powtórzeń', time: 'sekund'};
+const count = n => n === 0 ? 'Brak ćwiczeń' : n === 1 ? '1 ćwiczenie'
+  : (n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 10 || n % 100 >= 20)) ? `${n} ćwiczenia` : `${n} ćwiczeń`;
+let items = [], hist = [], tag = '', timer, openId = null;
+
+async function api(path, opts = {}) {
+  const r = await fetch(path, {headers: {'Content-Type': 'application/json'}, ...opts});
+  if (r.status === 401 && !path.startsWith('/api/login')) showAuth(false);
+  if (!r.ok) {
+    let m = r.statusText;
+    try { m = (await r.json()).detail || m; } catch {}
+    throw new Error(m);
+  }
+  return r.json();
+}
+
+async function load() {
+  [items, hist] = await Promise.all([api('/api/exercises'), api('/api/history')]);
+  render();
+  clearTimeout(timer);
+  if (items.some(i => i.status === 'queued' || i.status === 'downloading')) timer = setTimeout(load, 3000);
+}
+
+const dur = s => s ? `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}` : '';
+
+function render() {
+  const q = $('#search').value.trim().toLowerCase();
+  const allTags = [...new Set(items.flatMap(i => i.tags))].sort();
+  if (tag && !allTags.includes(tag)) tag = '';
+  $('#tags').innerHTML = allTags.map(t => `<button class="chip" aria-pressed="${t === tag}" data-tag="${esc(t)}">${esc(t)}</button>`).join('');
+  const list = items.filter(i => (!tag || i.tags.includes(tag)) && matchBody(i) &&
+    (!q || (i.title + ' ' + i.steps.map(s => s.name).join(' ') + ' ' + i.tags.join(' ')).toLowerCase().includes(q)));
+  $('#grid').innerHTML = list.length ? list.map(i => {
+    const state = i.status === 'ready' ? [count(i.steps.length), dur(i.duration)].filter(Boolean).join(' · ')
+      : i.status === 'error' ? '<span class="err">Błąd pobierania</span>' : 'Pobieranie…';
+    const thumb = i.thumb_url ? `<img src="${i.thumb_url}" alt="" loading="lazy">` : (i.status === 'error' ? 'Nie udało się pobrać' : 'Pobieranie…');
+    return `<button class="card" data-id="${i.id}"><div class="thumb">${thumb}</div>
+      <div class="meta"><b>${esc(i.title || 'Bez nazwy')}</b><small>${state}</small>${bpLine(i)}</div></button>`;
+  }).join('') : `<div class="empty">${items.length ? 'Brak ćwiczeń pasujących do filtra.' : 'Biblioteka jest pusta. Wklej link do filmu, żeby dodać pierwszą serię ćwiczeń.'}</div>`;
+}
+
+function openSheet(id) {
+  const i = items.find(x => x.id === id);
+  if (!i) return;
+  openId = id;
+  const ready = i.status === 'ready';
+  $('#sheet').innerHTML = `
+    ${ready ? `<video src="${i.video_url}" poster="${i.thumb_url || ''}" controls loop playsinline></video>`
+      : i.status === 'error' ? `<p class="err">${esc(i.error)}</p><button id="retry" class="primary">Spróbuj ponownie</button>`
+      : '<p>Film się pobiera. Możesz już uzupełnić nazwę i ćwiczenia.</p>'}
+    <label>Nazwa serii<input id="fTitle" value="${esc(i.title)}"></label>
+    <label>Tagi (po przecinku)<input id="fTags" value="${esc(i.tags.join(', '))}"></label>
+    <div class="steps"><b>Partie ciała</b><div id="bpEdit"></div></div>
+    <div class="steps"><b>Ćwiczenia w serii</b><div class="steps" id="stepList"></div><button id="addStep" type="button">Dodaj ćwiczenie</button></div>
+    <label>Notatki<textarea id="fNotes" rows="2">${esc(i.notes)}</textarea></label>
+    ${i.source_description ? `<details><summary>Opis z Instagrama${i.uploader ? ' (' + esc(i.uploader) + ')' : ''}</summary><p>${esc(i.source_description)}</p></details>` : ''}
+    <div class="row">
+      <button id="save" class="primary">Zapisz zmiany</button>
+      <button id="close">Zamknij</button>
+      <button id="del" class="danger">Usuń serię</button>
+    </div>
+    <a href="${esc(i.url)}" target="_blank" rel="noopener">Otwórz oryginał</a>`;
+  draft = i.steps.map(s => ({...s}));
+  renderSteps();
+  draftBody = [...(i.body || [])];
+  $('#bpEdit').innerHTML = bodyPicker();
+  paintPicker($('#bpEdit'), new Set(draftBody));
+  $('#dlg').showModal();
+}
+
+let draft = [];
+
+function renderSteps() {
+  $('#stepList').innerHTML = draft.map((s, n) => `<div class="step" data-n="${n}">
+    <input class="sName" value="${esc(s.name)}" placeholder="Nazwa ćwiczenia" aria-label="Nazwa ćwiczenia ${n + 1}">
+    <div class="spec">
+      <input class="n sSets" type="number" min="1" value="${s.sets}" aria-label="Liczba serii">
+      <span>×</span>
+      <input class="n sVal" type="number" min="1" value="${s.value}" aria-label="Powtórzenia lub sekundy">
+      <select class="sType" aria-label="Jednostka">${Object.entries(UNIT).map(([k, v]) => `<option value="${k}" ${k === s.type ? 'selected' : ''}>${v}</option>`).join('')}</select>
+      <button type="button" data-act="up" aria-label="Przenieś wyżej">▲</button>
+      <button type="button" data-act="down" aria-label="Przenieś niżej">▼</button>
+      <button type="button" data-act="rm" class="danger" aria-label="Usuń ćwiczenie">✕</button>
+    </div>
+    <div class="spec">
+      <span class="lbl">Fragment filmu</span>
+      <input class="t sFrom" value="${fmtT(s.start)}" placeholder="od" inputmode="decimal" aria-label="Początek fragmentu w filmie">
+      <span>–</span>
+      <input class="t sTo" value="${fmtT(s.end)}" placeholder="do" inputmode="decimal" aria-label="Koniec fragmentu w filmie">
+      <button type="button" data-act="from">Początek = teraz</button>
+      <button type="button" data-act="to">Koniec = teraz</button>
+      <button type="button" data-act="preview">Podgląd</button>
+    </div></div>`).join('');
+}
+
+$('#sheet').addEventListener('input', e => {
+  const row = e.target.closest('.step');
+  if (!row) return;
+  const s = draft[+row.dataset.n];
+  s.name = row.querySelector('.sName').value;
+  s.sets = Math.max(1, +row.querySelector('.sSets').value || 1);
+  s.value = Math.max(1, +row.querySelector('.sVal').value || 1);
+  s.type = row.querySelector('.sType').value;
+  s.start = parseT(row.querySelector('.sFrom').value);
+  s.end = parseT(row.querySelector('.sTo').value);
+});
+
+$('#sheet').addEventListener('click', async e => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  try {
+    const row = b.closest('.step'), n = row ? +row.dataset.n : -1;
+    if (b.dataset.act === 'rm') { draft.splice(n, 1); renderSteps(); }
+    if (b.dataset.act === 'up' && n > 0) { [draft[n - 1], draft[n]] = [draft[n], draft[n - 1]]; renderSteps(); }
+    if (b.dataset.act === 'down' && n < draft.length - 1) { [draft[n + 1], draft[n]] = [draft[n], draft[n + 1]]; renderSteps(); }
+    if (b.id === 'addStep') {
+      draft.push({name: '', type: 'reps', sets: 1, value: 10});
+      renderSteps();
+      $('#stepList').lastElementChild.querySelector('.sName').focus();
+    }
+    const vid = $('#sheet video');
+    if (b.dataset.act === 'from' && vid) { draft[n].start = +vid.currentTime.toFixed(1); renderSteps(); }
+    if (b.dataset.act === 'to' && vid) { draft[n].end = +vid.currentTime.toFixed(1); renderSteps(); }
+    if (b.dataset.act === 'preview' && vid) {
+      const a = draft[n].start ?? 0;
+      loopRange(vid, a, draft[n].end > a ? draft[n].end : null);
+    }
+    if (b.id === 'close') $('#dlg').close();
+    if (b.id === 'retry') { await api(`/api/exercises/${openId}/retry`, {method: 'POST'}); $('#dlg').close(); await load(); }
+    if (b.id === 'save') { await saveDraft(); $('#dlg').close(); await load(); }
+    if (b.id === 'del' && confirm('Usunąć tę serię razem z filmem?')) {
+      await api(`/api/exercises/${openId}`, {method: 'DELETE'}); $('#dlg').close(); await load();
+    }
+  } catch (err) { alert(err.message); }
+});
+
+$('#dlg').addEventListener('click', e => { if (e.target === $('#dlg')) $('#dlg').close(); });
+$('#dlg').addEventListener('close', () => {
+  const v = $('#sheet video');
+  if (v) stopLoop(v);
+  $('#sheet').innerHTML = '';
+  openId = null;
+});
+
+$('#grid').addEventListener('click', e => {
+  const c = e.target.closest('.card');
+  if (c) openMenu(+c.dataset.id);
+});
+$('#tags').addEventListener('click', e => {
+  const c = e.target.closest('.chip');
+  if (c) { tag = tag === c.dataset.tag ? '' : c.dataset.tag; render(); }
+});
+$('#search').addEventListener('input', render);
+
+$('#addForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  $('#msg').textContent = '';
+  try {
+    await api('/api/exercises', {method: 'POST', body: JSON.stringify({url: $('#url').value})});
+    $('#url').value = '';
+    await load();
+  } catch (err) { $('#msg').textContent = err.message; }
+});
+
+/* ---------- fragmenty filmu ---------- */
+function fmtT(t) {
+  if (t == null) return '';
+  const m = Math.floor(t / 60), r = +(t - m * 60).toFixed(1);
+  return `${m}:${r < 10 ? '0' : ''}${r}`;
+}
+function parseT(str) {
+  str = String(str).trim().replace(',', '.');
+  if (!str) return null;
+  const p = str.split(':').map(Number);
+  if (p.some(Number.isNaN)) return null;
+  return p.length === 2 ? p[0] * 60 + p[1] : p[0];
+}
+function loopRange(v, a = 0, b = null) {
+  const tok = v._tok = {};
+  v.loop = false;
+  v.onended = () => { v.currentTime = a; v.play().catch(() => {}); };
+  const tick = () => {
+    if (v._tok !== tok) return;
+    if (!v.paused && b != null && v.currentTime >= b) v.currentTime = a;
+    requestAnimationFrame(tick);
+  };
+  const start = () => { if (v._tok !== tok) return; v.currentTime = a; v.play().catch(() => {}); tick(); };
+  v.readyState >= 1 ? start() : v.addEventListener('loadedmetadata', start, {once: true});
+}
+function stopLoop(v) { v._tok = null; v.onended = null; }
+
+async function saveDraft() {
+  await api(`/api/exercises/${openId}`, {method: 'PATCH', body: JSON.stringify({
+    title: $('#fTitle').value.trim(),
+    tags: $('#fTags').value.split(','),
+    steps: draft.filter(s => s.name.trim()),
+    body: draftBody,
+    notes: $('#fNotes').value,
+  })});
+}
+
+/* ---------- tryb treningu ---------- */
+const plural = (n, f) => n === 1 ? f[0] : (n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 10 || n % 100 >= 20)) ? f[1] : f[2];
+const WORDS = {reps: ['powtórzenie', 'powtórzenia', 'powtórzeń'], time: ['sekunda', 'sekundy', 'sekund']};
+const W = {};
+let audio;
+
+function beep(freq = 880, ms = 150) {
+  try {
+    audio ??= new AudioContext();
+    const o = audio.createOscillator(), g = audio.createGain();
+    o.frequency.value = freq; g.gain.value = .15;
+    o.connect(g); g.connect(audio.destination);
+    o.start(); o.stop(audio.currentTime + ms / 1000);
+  } catch {}
+}
+
+async function openWorkout(id) {
+  const it = items.find(x => x.id === id);
+  if (!it || !it.steps.length) { alert('Dodaj do serii przynajmniej jedno ćwiczenie.'); return; }
+  Object.assign(W, {it, si: 0, set: 1, state: 'idle'});
+  const v = $('#woVid');
+  v.src = it.video_url;
+  v.muted = true;
+  $('#woSound').textContent = 'Dźwięk: wył.';
+  $('#wo').showModal();
+  try { W.lock = await navigator.wakeLock?.request('screen'); } catch {}
+  showStep();
+}
+
+function showStep() {
+  clearInterval(W.iv);
+  const steps = W.it.steps, s = steps[W.si], v = $('#woVid');
+  W.state = 'idle';
+  $('#woNav').hidden = false;
+  $('#woSkip').textContent = 'Pomiń ćwiczenie';
+  $('#woSegs').innerHTML = steps.map((_, n) => `<i class="${n < W.si ? 'on' : n === W.si ? 'cur' : ''}"></i>`).join('');
+  $('#woCount').textContent = `Ćwiczenie ${W.si + 1}/${steps.length}`;
+  $('#woName').textContent = s.name;
+  $('#woCard').hidden = false;
+  $('#woSet').textContent = s.sets > 1 ? `Seria ${W.set} z ${s.sets}` : '';
+  $('#woBig').textContent = s.value;
+  $('#woUnit').textContent = plural(s.value, WORDS[s.type]);
+  $('#woBar').style.width = '0%';
+  $('#woBar').parentElement.hidden = s.type !== 'time';
+  $('#woMain').disabled = false;
+  $('#woMain').textContent = s.type === 'time' ? 'Start' : 'Zrobione';
+  const a = s.start ?? 0;
+  loopRange(v, a, s.end > a ? s.end : null);
+}
+
+function startTimer(s) {
+  W.state = 'running';
+  W.lastSec = null;
+  beep(660, 120);
+  W.endAt = performance.now() + s.value * 1000;
+  $('#woMain').disabled = true;
+  $('#woMain').textContent = 'Trwa odliczanie';
+  const tick = () => {
+    const left = W.endAt - performance.now(), sec = Math.max(0, Math.ceil(left / 1000));
+    $('#woBig').textContent = sec;
+    $('#woUnit').textContent = plural(sec, WORDS.time);
+    $('#woBar').style.width = `${Math.min(100, (1 - left / (s.value * 1000)) * 100)}%`;
+    if (sec !== W.lastSec) { W.lastSec = sec; if (sec > 0 && sec <= 3) beep(660, 80); }
+    if (left <= 0) {
+      clearInterval(W.iv);
+      W.state = 'timeUp';
+      beep(990, 400);
+      navigator.vibrate?.([200, 100, 200]);
+      $('#woMain').disabled = false;
+      $('#woMain').textContent = 'Gotowe';
+    }
+  };
+  tick();
+  W.iv = setInterval(tick, 100);
+}
+
+function advance() {
+  const s = W.it.steps[W.si];
+  if (W.set < s.sets) W.set++; else { W.si++; W.set = 1; }
+  W.si >= W.it.steps.length ? finishWorkout() : showStep();
+}
+
+function finishWorkout() {
+  clearInterval(W.iv);
+  W.state = 'done';
+  const v = $('#woVid');
+  stopLoop(v); v.pause();
+  $('#woSegs').innerHTML = W.it.steps.map(() => '<i class="on"></i>').join('');
+  $('#woCount').textContent = '';
+  $('#woName').textContent = 'Seria ukończona';
+  $('#woCard').hidden = true;
+  $('#woMain').disabled = false;
+  $('#woMain').textContent = 'Oznacz jako wykonane';
+  $('#woSkip').textContent = 'Zamknij bez zapisu';
+}
+
+async function saveWorkout() {
+  await api('/api/history', {method: 'POST', body: JSON.stringify({exercise_id: W.it.id})});
+  hist = await api('/api/history');
+  W.state = 'saved';
+  $('#woName').textContent = 'Zapisano w historii';
+  $('#woCount').textContent = `W tym tygodniu: ${weekCount()}`;
+  $('#woMain').textContent = 'Zamknij';
+  $('#woNav').hidden = true;
+}
+
+$('#woMain').onclick = async () => {
+  const s = W.it.steps[W.si];
+  if (W.state === 'saved') $('#wo').close();
+  else if (W.state === 'done') {
+    $('#woMain').disabled = true;
+    try { await saveWorkout(); } catch (err) { alert(err.message); }
+    $('#woMain').disabled = false;
+  }
+  else if (s.type === 'time' && W.state === 'idle') startTimer(s);
+  else if (W.state !== 'running') advance();
+};
+$('#woPrev').onclick = () => {
+  if (W.state === 'done') { W.si = W.it.steps.length - 1; W.set = 1; }
+  else if (W.set > 1) W.set--;
+  else if (W.si > 0) { W.si--; W.set = 1; }
+  showStep();
+};
+$('#woSkip').onclick = () => {
+  if (W.state === 'done') { $('#wo').close(); return; }
+  W.si++; W.set = 1;
+  W.si >= W.it.steps.length ? finishWorkout() : showStep();
+};
+$('#woSound').onclick = () => {
+  const v = $('#woVid');
+  v.muted = !v.muted;
+  $('#woSound').textContent = v.muted ? 'Dźwięk: wył.' : 'Dźwięk: wł.';
+};
+$('#woExit').onclick = () => $('#wo').close();
+$('#wo').addEventListener('close', () => {
+  clearInterval(W.iv);
+  const v = $('#woVid');
+  stopLoop(v); v.pause(); v.removeAttribute('src'); v.load();
+  try { W.lock?.release(); } catch {}
+});
+
+/* ---------- menu serii ---------- */
+function openMenu(id) {
+  const i = items.find(x => x.id === id);
+  if (!i) return;
+  const can = i.status === 'ready' && i.steps.length > 0;
+  const hint = i.status !== 'ready' ? 'Film nie jest jeszcze gotowy.' : 'Żeby zacząć, dodaj ćwiczenia w edycji.';
+  $('#menuSheet').innerHTML = `<h2 style="margin:0;font-size:1.2rem">${esc(i.title || 'Bez nazwy')}</h2>
+    <small style="color:var(--mut)">${doneInfo(id)}</small>
+    <button class="primary" data-go="start" ${can ? '' : 'disabled'}>Rozpocznij ćwiczenie</button>
+    ${can ? '' : `<small style="color:var(--mut)">${hint}</small>`}
+    <button data-go="edit">Edytuj</button>
+    <button data-go="cancel">Anuluj</button>`;
+  $('#menu').dataset.id = id;
+  $('#menu').showModal();
+}
+$('#menuSheet').addEventListener('click', e => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  const id = +$('#menu').dataset.id;
+  $('#menu').close();
+  if (b.dataset.go === 'start') openWorkout(id);
+  if (b.dataset.go === 'edit') openSheet(id);
+});
+$('#menu').addEventListener('click', e => { if (e.target === $('#menu')) $('#menu').close(); });
+
+/* ---------- konta ---------- */
+let me = null, setupMode = false;
+
+function showAuth(setup) {
+  clearTimeout(timer);
+  items = [];
+  hist = [];
+  setupMode = !!setup;
+  $('#appView').hidden = true;
+  $('#authView').hidden = false;
+  $('#authHint').textContent = setup ? 'Pierwsze uruchomienie. Utwórz konto administratora.' : '';
+  $('#authBtn').textContent = setup ? 'Utwórz konto' : 'Zaloguj';
+  $('#aPass').autocomplete = setup ? 'new-password' : 'current-password';
+  $('#authMsg').textContent = '';
+}
+
+async function boot() {
+  const s = await (await fetch('/api/session')).json();
+  me = s.user;
+  if (!me) return showAuth(s.needs_setup);
+  $('#authView').hidden = true;
+  $('#appView').hidden = false;
+  $('#acctBtn').textContent = me.username;
+  await load();
+}
+
+$('#authForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  try {
+    await api(setupMode ? '/api/setup' : '/api/login', {method: 'POST',
+      body: JSON.stringify({username: $('#aUser').value, password: $('#aPass').value})});
+    $('#aPass').value = '';
+    await boot();
+  } catch (err) { $('#authMsg').textContent = err.message; }
+});
+
+async function openAcct() {
+  const users = me.admin ? await api('/api/users') : [];
+  $('#acctSheet').innerHTML = `
+    <h2 style="margin:0">Konto: ${esc(me.username)}</h2>
+    <form id="pwForm" class="steps"><b>Zmiana hasła</b>
+      <input id="pwOld" type="password" placeholder="Obecne hasło" autocomplete="current-password" required>
+      <input id="pwNew" type="password" placeholder="Nowe hasło (min. 8 znaków)" autocomplete="new-password" required minlength="8">
+      <button>Zmień hasło</button></form>
+    ${me.admin ? `<div class="steps"><b>Użytkownicy</b>
+      ${users.map(u => `<div class="step" data-uid="${u.id}"><div class="spec"><span style="flex:1">${esc(u.username)}${u.admin ? ' (admin)' : ''}</span>
+        <button data-act="upw">Nowe hasło</button>${u.id !== me.id ? '<button data-act="udel" class="danger">Usuń</button>' : ''}</div></div>`).join('')}
+      <form id="newUser" class="steps">
+        <input id="nuName" placeholder="Login nowego użytkownika" autocomplete="off" required>
+        <input id="nuPass" type="password" placeholder="Hasło (min. 8 znaków)" autocomplete="new-password" required minlength="8">
+        <button>Dodaj użytkownika</button></form></div>` : ''}
+    <div class="row"><button id="logout">Wyloguj</button><button id="acctClose">Zamknij</button></div>`;
+  if (!$('#acct').open) $('#acct').showModal();
+}
+$('#acctBtn').onclick = () => openAcct().catch(err => alert(err.message));
+$('#acctSheet').addEventListener('click', async e => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  const row = b.closest('[data-uid]'), uid = row && row.dataset.uid;
+  try {
+    if (b.id === 'acctClose') $('#acct').close();
+    if (b.id === 'logout') { await api('/api/logout', {method: 'POST'}); $('#acct').close(); me = null; showAuth(false); }
+    if (b.dataset.act === 'upw') {
+      const p = prompt('Nowe hasło (min. 8 znaków):');
+      if (p) { await api(`/api/users/${uid}/password`, {method: 'POST', body: JSON.stringify({new: p})}); alert('Hasło zmienione'); }
+    }
+    if (b.dataset.act === 'udel' && confirm('Usunąć to konto razem ze wszystkimi jego seriami?')) {
+      await api(`/api/users/${uid}`, {method: 'DELETE'});
+      await openAcct();
+    }
+  } catch (err) { alert(err.message); }
+});
+$('#acctSheet').addEventListener('submit', async e => {
+  e.preventDefault();
+  try {
+    if (e.target.id === 'pwForm') {
+      await api('/api/me/password', {method: 'POST', body: JSON.stringify({old: $('#pwOld').value, new: $('#pwNew').value})});
+      e.target.reset();
+      alert('Hasło zmienione');
+    }
+    if (e.target.id === 'newUser') {
+      await api('/api/users', {method: 'POST', body: JSON.stringify({username: $('#nuName').value, password: $('#nuPass').value})});
+      await openAcct();
+    }
+  } catch (err) { alert(err.message); }
+});
+
+/* ---------- partie ciała ---------- */
+const REGIONS = {neck: 'Szyja', shoulders: 'Barki', chest: 'Klatka piersiowa', biceps: 'Biceps', triceps: 'Triceps',
+  forearms: 'Przedramiona', abs: 'Brzuch', hips: 'Biodra', upper_back: 'Górna część pleców', lower_back: 'Dolna część pleców',
+  glutes: 'Pośladki', quads: 'Przód ud', hamstrings: 'Tył ud', calves: 'Łydki'};
+
+const SILH = `<ellipse class="silh" cx="50" cy="13" rx="9" ry="11"/>
+  <rect class="silh" x="33" y="34" width="34" height="64" rx="9"/>
+  <rect class="silh" x="17" y="38" width="13" height="66" rx="6.5" transform="rotate(4 23 38)"/>
+  <rect class="silh" x="70" y="38" width="13" height="66" rx="6.5" transform="rotate(-4 77 38)"/>
+  <ellipse class="silh" cx="19" cy="111" rx="5" ry="6"/><ellipse class="silh" cx="81" cy="111" rx="5" ry="6"/>
+  <rect class="silh" x="35" y="94" width="14" height="92" rx="7"/><rect class="silh" x="51" y="94" width="14" height="92" rx="7"/>
+  <ellipse class="silh" cx="42" cy="193" rx="7" ry="4"/><ellipse class="silh" cx="58" cy="193" rx="7" ry="4"/>`;
+
+const ARMS = r => [
+  [r, 'rect', 'x="19" y="50" width="9" height="24" rx="4.5" transform="rotate(4 23 50)"'],
+  [r, 'rect', 'x="72" y="50" width="9" height="24" rx="4.5" transform="rotate(-4 77 50)"'],
+  ['forearms', 'rect', 'x="17.5" y="77" width="8.5" height="26" rx="4.2" transform="rotate(4 23 77)"'],
+  ['forearms', 'rect', 'x="74" y="77" width="8.5" height="26" rx="4.2" transform="rotate(-4 77 77)"'],
+];
+const COMMON = [
+  ['neck', 'rect', 'x="44" y="24" width="12" height="11" rx="4"'],
+  ['shoulders', 'ellipse', 'cx="31" cy="42" rx="8" ry="7"'],
+  ['shoulders', 'ellipse', 'cx="69" cy="42" rx="8" ry="7"'],
+  ['calves', 'rect', 'x="37" y="149" width="10.5" height="36" rx="5"'],
+  ['calves', 'rect', 'x="52.5" y="149" width="10.5" height="36" rx="5"'],
+];
+const FRONT = [...COMMON, ...ARMS('biceps'),
+  ['chest', 'rect', 'x="35" y="38" width="14.5" height="16" rx="6"'],
+  ['chest', 'rect', 'x="50.5" y="38" width="14.5" height="16" rx="6"'],
+  ['abs', 'rect', 'x="40" y="56" width="20" height="26" rx="6"'],
+  ['hips', 'rect', 'x="37" y="84" width="26" height="12" rx="6"'],
+  ['quads', 'rect', 'x="36" y="98" width="12.5" height="46" rx="6"'],
+  ['quads', 'rect', 'x="51.5" y="98" width="12.5" height="46" rx="6"'],
+];
+const BACK = [...COMMON, ...ARMS('triceps'),
+  ['upper_back', 'rect', 'x="37" y="37" width="26" height="26" rx="8"'],
+  ['lower_back', 'rect', 'x="40" y="65" width="20" height="18" rx="6"'],
+  ['glutes', 'rect', 'x="36" y="85" width="13.5" height="15" rx="6"'],
+  ['glutes', 'rect', 'x="50.5" y="85" width="13.5" height="15" rx="6"'],
+  ['hamstrings', 'rect', 'x="36" y="103" width="12.5" height="42" rx="6"'],
+  ['hamstrings', 'rect', 'x="51.5" y="103" width="12.5" height="42" rx="6"'],
+];
+
+function bodyPicker() {
+  const fig = (label, zones) => `<figure><svg viewBox="0 0 100 205" aria-hidden="true">${SILH}${zones.map(([r, t, a]) =>
+    `<${t} class="zone" data-r="${r}" ${a}><title>${REGIONS[r]}</title></${t}>`).join('')}</svg><figcaption>${label}</figcaption></figure>`;
+  return `<div class="body">${fig('Przód', FRONT)}${fig('Tył', BACK)}</div>
+    <div class="zchips">${Object.entries(REGIONS).map(([r, n]) =>
+      `<button type="button" class="chip" data-r="${r}" aria-pressed="false">${n}</button>`).join('')}</div>`;
+}
+function paintPicker(el, sel) {
+  el.querySelectorAll('[data-r]').forEach(n => {
+    const on = sel.has(n.dataset.r);
+    n.classList.toggle('on', on);
+    if (n.tagName === 'BUTTON') n.setAttribute('aria-pressed', on);
+  });
+}
+
+// filtr w bibliotece (domyślnie: serie pasujące do wszystkich zaznaczonych części)
+let bodySel = new Set(), bodyMode = 'all';
+const matchBody = i => !bodySel.size ||
+  (bodyMode === 'all' ? [...bodySel].every(r => i.body.includes(r)) : [...bodySel].some(r => i.body.includes(r)));
+const bpLine = i => i.body.length ? `<small class="bp">${esc(i.body.map(r => REGIONS[r] || r).join(', '))}</small>` : '';
+function paintBf() {
+  paintPicker($('#bpFilter'), bodySel);
+  $('#bfCount').textContent = bodySel.size ? `(${bodySel.size})` : '';
+  $('#bfMode').textContent = bodyMode === 'all' ? 'Dopasuj: wszystkie zaznaczone' : 'Dopasuj: którekolwiek';
+}
+$('#bpFilter').innerHTML = bodyPicker();
+paintBf();
+$('#bodyFilter').addEventListener('click', e => {
+  const z = e.target.closest('[data-r]');
+  if (z) { const r = z.dataset.r; bodySel.has(r) ? bodySel.delete(r) : bodySel.add(r); }
+  else if (e.target.id === 'bfMode') bodyMode = bodyMode === 'all' ? 'any' : 'all';
+  else if (e.target.id === 'bfClear') bodySel.clear();
+  else return;
+  paintBf();
+  render();
+});
+
+// wybór części ciała w edytorze serii
+let draftBody = [];
+$('#sheet').addEventListener('click', e => {
+  const z = e.target.closest('#bpEdit [data-r]');
+  if (!z) return;
+  const r = z.dataset.r;
+  draftBody = draftBody.includes(r) ? draftBody.filter(x => x !== r) : [...draftBody, r];
+  paintPicker($('#bpEdit'), new Set(draftBody));
+});
+
+/* ---------- historia ---------- */
+function weekStart(d) {
+  const x = new Date(d);
+  x.setHours(0, 0, 0, 0);
+  x.setDate(x.getDate() - ((x.getDay() + 6) % 7));  // poniedziałek
+  return x;
+}
+const weekCount = () => hist.filter(h => h.done_at >= weekStart(new Date()) / 1000).length;
+function ago(ts) {
+  const a = new Date(), b = new Date(ts * 1000);
+  a.setHours(0, 0, 0, 0); b.setHours(0, 0, 0, 0);
+  const n = Math.round((a - b) / 864e5);
+  return n <= 0 ? 'dziś' : n === 1 ? 'wczoraj' : `${n} dni temu`;
+}
+function fmtDate(ts) {
+  const d = new Date(ts * 1000);
+  return d.toLocaleDateString('pl-PL', {weekday: 'short', day: 'numeric', month: 'short'}) + ', ' +
+    d.toLocaleTimeString('pl-PL', {hour: '2-digit', minute: '2-digit'});
+}
+const titleOf = h => items.find(x => x.id === h.exercise_id)?.title || h.title;
+function doneInfo(id) {
+  const hs = hist.filter(h => h.exercise_id === id);
+  if (!hs.length) return 'Jeszcze nie wykonywano';
+  return `Wykonano ${hs.length} ${hs.length === 1 ? 'raz' : 'razy'} · ostatnio ${ago(Math.max(...hs.map(h => h.done_at)))}`;
+}
+
+let histLimit = 30;
+function renderHist(limit = histLimit) {
+  histLimit = limit;
+  if (!hist.length) {
+    $('#histSheet').innerHTML = `<h2 style="margin:0">Historia</h2>
+      <p style="margin:0;color:var(--mut)">Nic tu jeszcze nie ma. Po zakończeniu treningu kliknij „Oznacz jako wykonane”, a wpis pojawi się tutaj.</p>
+      <button id="histClose">Zamknij</button>`;
+    return;
+  }
+  const ws = weekStart(new Date()), weeks = [];
+  for (let k = 11; k >= 0; k--) {
+    const a = new Date(ws); a.setDate(a.getDate() - 7 * k);
+    const b = new Date(a); b.setDate(b.getDate() + 7);
+    weeks.push({a, n: hist.filter(h => h.done_at >= a / 1000 && h.done_at < b / 1000).length});
+  }
+  const max = Math.max(1, ...weeks.map(w => w.n));
+  const last30 = hist.filter(h => h.done_at >= Date.now() / 1000 - 30 * 86400).length;
+  const avg = (weeks.slice(-8).reduce((s, w) => s + w.n, 0) / 8).toFixed(1).replace('.', ',');
+  const by = {};
+  hist.forEach(h => {
+    const g = by[h.exercise_id ?? h.title] ||= {n: 0, last: 0, h};
+    g.n++; g.last = Math.max(g.last, h.done_at);
+  });
+  const top = Object.values(by).sort((x, y) => y.n - x.n || y.last - x.last).slice(0, 10);
+  $('#histSheet').innerHTML = `<h2 style="margin:0">Historia</h2>
+    <div class="tiles">
+      <div class="tile"><b>${weekCount()}</b><small>w tym tygodniu</small></div>
+      <div class="tile"><b>${last30}</b><small>ostatnie 30 dni</small></div>
+      <div class="tile"><b>${avg}</b><small>średnio na tydzień</small></div>
+    </div>
+    <div><b>Treningi w ostatnich 12 tygodniach</b>
+      <div class="weeks" role="img" aria-label="Liczba treningów w kolejnych tygodniach">
+        ${weeks.map((w, i) => `<div class="wk ${i === 11 ? 'cur' : ''}" title="Tydzień od ${w.a.toLocaleDateString('pl-PL')}">
+          <b>${w.n || ''}</b><i style="height:${w.n ? 8 + w.n / max * 80 : 3}px"></i><span>${w.a.getDate()}.${w.a.getMonth() + 1}</span></div>`).join('')}
+      </div></div>
+    <div><b>Najczęściej wykonywane</b>
+      ${top.map(g => `<div class="hrow"><div>${esc(titleOf(g.h))}<small>ostatnio ${ago(g.last)}</small></div><b>${g.n}×</b></div>`).join('')}</div>
+    <div><b>Ostatnie treningi</b>
+      ${hist.slice(0, limit).map(h => `<div class="hrow"><div>${esc(titleOf(h))}<small>${fmtDate(h.done_at)}</small></div>
+        <button class="danger" data-hid="${h.id}" aria-label="Usuń wpis z historii">✕</button></div>`).join('')}
+      ${hist.length > limit ? `<button id="histMore" style="margin-top:8px">Pokaż starsze</button>` : ''}</div>
+    <button id="histClose">Zamknij</button>`;
+}
+
+$('#histBtn').onclick = async () => {
+  try {
+    hist = await api('/api/history');
+    renderHist(30);
+    if (!$('#hist').open) $('#hist').showModal();
+  } catch (err) { alert(err.message); }
+};
+$('#histSheet').addEventListener('click', async e => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  try {
+    if (b.id === 'histClose') $('#hist').close();
+    if (b.id === 'histMore') renderHist(histLimit + 30);
+    if (b.dataset.hid && confirm('Usunąć ten wpis z historii?')) {
+      await api(`/api/history/${b.dataset.hid}`, {method: 'DELETE'});
+      hist = await api('/api/history');
+      renderHist();
+    }
+  } catch (err) { alert(err.message); }
+});
+$('#hist').addEventListener('click', e => { if (e.target === $('#hist')) $('#hist').close(); });
+
+boot();
+</script>
+</body>
+</html>

@@ -1,0 +1,13 @@
+services:
+  nagielbaum-gym:
+    build: .
+    container_name: nagielbaum-gym
+    restart: unless-stopped
+    user: "1000:1000"
+    ports:
+      - "8083:8000"
+    environment:
+      - DATA_DIR=/data
+    volumes:
+      # katalog na bazę i filmy; domyślnie ./data (utwórz go przed startem: mkdir data)
+      - ${DATA_PATH:-./data}:/data
