@@ -4,7 +4,7 @@ Samodzielnie hostowana aplikacja webowa, która zamienia filmiki z ćwiczeniami 
 
 ## Funkcje
 
-- **Biblioteka serii:** jeden film to jedna seria. Link wklejasz w aplikacji, a pobieranie robi `yt-dlp` (Instagram, YouTube i inne serwisy, które `yt-dlp` obsługuje).
+- **Biblioteka serii:** jeden film to jedna seria. Serię dodasz na trzy sposoby: wgrywając własny plik wideo, wklejając link (pobieranie robi `yt-dlp`: Instagram, YouTube i inne obsługiwane serwisy) albo tworząc serię bez filmu.
 - **Ćwiczenia w serii:** każde ma nazwę oraz liczbę powtórzeń albo serie × sekundy i własny fragment filmu, który zapętla się podczas ćwiczenia.
 - **Tryb treningu:** pełny ekran, duży licznik powtórzeń, odliczanie dla ćwiczeń na czas z sygnałem, postęp w stylu 5/7.
 - **Historia:** oznaczasz trening jako wykonany i widzisz statystyki częstotliwości (tygodnie, ranking serii).
@@ -24,7 +24,7 @@ docker compose up -d --build
 
 Aplikacja działa pod `http://localhost:8083`. Przy pierwszym wejściu utworzysz konto administratora, więc zrób to od razu. Kolejne konta dodajesz w oknie „Konto".
 
-Katalog danych zmienisz zmienną `DATA_PATH` (np. plik `.env` z linią `DATA_PATH=/srv/gym`).
+Katalog danych zmienisz zmienną `DATA_PATH` (np. plik `.env` z linią `DATA_PATH=/srv/gym`). Limit wgrywanego pliku (domyślnie 500 MB) ustawia zmienna `MAX_UPLOAD_MB` w `docker-compose.yml`.
 
 ## Uwagi
 

@@ -12,6 +12,7 @@ import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Literal
+from urllib.parse import unquote
 
 import yt_dlp
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
@@ -24,6 +25,7 @@ MEDIA = DATA / "media"
 COOKIES = Path(os.environ.get("COOKIES_FILE", str(DATA / "cookies.txt")))
 VIDEO_EXT = {".mp4", ".webm", ".mkv", ".mov"}
 THUMB_EXT = {".jpg", ".jpeg", ".png", ".webp"}
+MAX_UPLOAD = int(os.environ.get("MAX_UPLOAD_MB", "500")) * 1024 * 1024
 
 # ---------------------------------------------------------------- database
 
@@ -87,6 +89,10 @@ db.execute(
 )
 # po restarcie przerwane pobieranie wraca do kolejki
 db.execute("UPDATE exercises SET status='queued' WHERE status='downloading'")
+# przerwane wysyłanie pliku nie zostawia po sobie wpisu
+for _r in db.execute("SELECT id FROM exercises WHERE status='uploading'").fetchall():
+    shutil.rmtree(MEDIA / str(_r["id"]), ignore_errors=True)
+db.execute("DELETE FROM exercises WHERE status='uploading'")
 db.commit()
 
 
@@ -208,9 +214,54 @@ def download(r):
     )
 
 
+def run_ff(cmd, timeout=1800):
+    p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+    if p.returncode != 0:
+        tail = (p.stderr or "").strip().splitlines()[-1:] or ["nieznany błąd"]
+        raise RuntimeError(f"ffmpeg: {tail[0][:200]}")
+    return p.stdout
+
+
+def process_upload(r):
+    """Sprawdza wgrany plik, zapisuje go jako MP4 (H.264) i robi miniaturę."""
+    dest = MEDIA / str(r["id"])
+    src, mp4, thumb = dest / "upload.tmp", dest / "video.mp4", dest / "thumb.jpg"
+    try:
+        probe = json.loads(run_ff(["ffprobe", "-v", "error", "-print_format", "json",
+                                   "-show_streams", "-show_format", str(src)], 60))
+    except Exception:
+        raise RuntimeError("To nie wygląda na plik wideo")
+    v = next((s for s in probe.get("streams", [])
+              if s.get("codec_type") == "video" and not s.get("disposition", {}).get("attached_pic")), None)
+    if not v:
+        raise RuntimeError("W pliku nie ma obrazu wideo")
+    duration = float(probe.get("format", {}).get("duration") or v.get("duration") or 0) or None
+    copy_video = v.get("codec_name") == "h264" and v.get("pix_fmt") in ("yuv420p", "yuvj420p")
+    cmd = ["ffmpeg", "-y", "-v", "error", "-i", str(src), "-map", "0:v:0", "-map", "0:a:0?", "-sn"]
+    cmd += ["-c:v", "copy"] if copy_video else ["-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p"]
+    cmd += ["-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart", str(mp4)]
+    run_ff(cmd)
+    try:
+        run_ff(["ffmpeg", "-y", "-v", "error", "-ss", str(min(1.0, (duration or 2) / 2)), "-i", str(mp4),
+                "-frames:v", "1", "-vf", "scale=480:-2", str(thumb)], 120)
+        thumb_rel = f"{r['id']}/thumb.jpg"
+    except Exception:
+        thumb_rel = None
+    src.unlink(missing_ok=True)
+    run("UPDATE exercises SET status='ready', error=NULL, video=?, thumb=?, duration=? WHERE id=?",
+        (f"{r['id']}/video.mp4", thumb_rel, duration, r["id"]))
+
+
 def worker():
     while True:
         try:
+            proc = rows("SELECT * FROM exercises WHERE status='processing' ORDER BY id LIMIT 1")
+            if proc:
+                try:
+                    process_upload(proc[0])
+                except Exception as e:
+                    fail(proc[0]["id"], str(e))
+                continue
             queued = rows("SELECT * FROM exercises WHERE status='queued' ORDER BY id LIMIT 1")
             if not queued:
                 time.sleep(3)
@@ -311,7 +362,8 @@ def session(request: Request):
         user = pub(current_user(request))
     except HTTPException:
         user = None
-    return {"user": user, "needs_setup": not rows("SELECT 1 FROM users LIMIT 1")}
+    return {"user": user, "needs_setup": not rows("SELECT 1 FROM users LIMIT 1"),
+            "max_upload_mb": MAX_UPLOAD // 2**20}
 
 
 @app.post("/api/setup")
@@ -432,6 +484,48 @@ class Patch(BaseModel):
     notes: str | None = None
 
 
+class Blank(BaseModel):
+    title: str
+
+
+@app.post("/api/exercises/blank")
+def add_blank(body: Blank, user=Depends(current_user)):
+    title = body.title.strip()
+    if not title:
+        raise HTTPException(400, "Podaj nazwę serii")
+    eid = run("INSERT INTO exercises(user_id, url, source_key, title, status, created_at) VALUES(?,?,NULL,?,'ready',?)",
+              (user["id"], "blank:", title[:200], time.time()))
+    return out(get_row(eid, user["id"]))
+
+
+@app.post("/api/exercises/upload")
+async def upload_exercise(request: Request, title: str = "", user=Depends(current_user)):
+    fname = unquote(request.headers.get("x-filename", ""))
+    if int(request.headers.get("content-length") or 0) > MAX_UPLOAD:
+        raise HTTPException(413, f"Plik jest za duży (limit {MAX_UPLOAD // 2**20} MB)")
+    name = (title.strip() or Path(fname).stem.strip() or "Nowa seria")[:200]
+    eid = run("INSERT INTO exercises(user_id, url, source_key, title, status, created_at) VALUES(?,?,NULL,?,'uploading',?)",
+              (user["id"], f"upload:{fname[:200]}", name, time.time()))
+    dest = MEDIA / str(eid)
+    dest.mkdir(parents=True, exist_ok=True)
+    size = 0
+    try:
+        with open(dest / "upload.tmp", "wb") as f:
+            async for chunk in request.stream():
+                size += len(chunk)
+                if size > MAX_UPLOAD:
+                    raise HTTPException(413, f"Plik jest za duży (limit {MAX_UPLOAD // 2**20} MB)")
+                f.write(chunk)
+        if size == 0:
+            raise HTTPException(400, "Plik jest pusty")
+    except BaseException:
+        run("DELETE FROM exercises WHERE id=?", (eid,))
+        shutil.rmtree(dest, ignore_errors=True)
+        raise
+    run("UPDATE exercises SET status='processing' WHERE id=?", (eid,))
+    return out(get_row(eid, user["id"]))
+
+
 @app.post("/api/exercises")
 def add_exercise(body: NewExercise, user=Depends(current_user)):
     url = body.url.strip()
@@ -475,8 +569,13 @@ def patch_exercise(eid: int, body: Patch, user=Depends(current_user)):
 
 @app.post("/api/exercises/{eid}/retry")
 def retry_exercise(eid: int, user=Depends(current_user)):
-    get_row(eid, user["id"])
-    run("UPDATE exercises SET status='queued', error=NULL WHERE id=?", (eid,))
+    row = get_row(eid, user["id"])
+    if row["url"].startswith("upload:"):
+        if not (MEDIA / str(eid) / "upload.tmp").exists():
+            raise HTTPException(400, "Plik źródłowy nie jest już dostępny. Wgraj film ponownie.")
+        run("UPDATE exercises SET status='processing', error=NULL WHERE id=?", (eid,))
+    else:
+        run("UPDATE exercises SET status='queued', error=NULL WHERE id=?", (eid,))
     return out(get_row(eid, user["id"]))
 
 
