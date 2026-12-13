@@ -24,7 +24,7 @@ docker compose up -d --build
 
 Aplikacja działa pod `http://localhost:8083`. Przy pierwszym wejściu utworzysz konto administratora, więc zrób to od razu. Kolejne konta dodajesz w oknie „Konto".
 
-Katalog danych zmienisz zmienną `DATA_PATH` (np. plik `.env` z linią `DATA_PATH=/srv/gym`). Limit wgrywanego pliku (domyślnie 500 MB) ustawia zmienna `MAX_UPLOAD_MB` w `docker-compose.yml`.
+Katalog danych zmienisz zmienną `DATA_PATH` (np. plik `.env` z linią `DATA_PATH=/srv/gym`). Limit wgrywanego pliku (domyślnie 500 MB) i kompresję filmów (domyślnie krótszy bok do 720 px, CRF 28) ustawisz zmiennymi `MAX_UPLOAD_MB`, `VIDEO_MAX_SIDE`, `VIDEO_CRF` i `AUDIO_KBPS` w `docker-compose.yml`. Wgrane filmy są zawsze kompresowane, a filmy z linków tylko wtedy, gdy są większe niż limit albo nie mają kodeka H.264.
 
 ## Uwagi
 

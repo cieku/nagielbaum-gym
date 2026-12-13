@@ -8,6 +8,11 @@ services:
       - "8083:8000"
     environment:
       - DATA_DIR=/data
+      # opcjonalnie (wartości domyślne):
+      # - MAX_UPLOAD_MB=500     # limit wgrywanego pliku
+      # - VIDEO_MAX_SIDE=720    # krótszy bok filmu w px (0 = bez zmniejszania)
+      # - VIDEO_CRF=28          # jakość: wyższa liczba = mniejszy plik (ok. 18-32)
+      # - AUDIO_KBPS=96
     volumes:
       # katalog na bazę i filmy; domyślnie ./data (utwórz go przed startem: mkdir data)
       - ${DATA_PATH:-./data}:/data

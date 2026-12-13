@@ -26,6 +26,9 @@ COOKIES = Path(os.environ.get("COOKIES_FILE", str(DATA / "cookies.txt")))
 VIDEO_EXT = {".mp4", ".webm", ".mkv", ".mov"}
 THUMB_EXT = {".jpg", ".jpeg", ".png", ".webp"}
 MAX_UPLOAD = int(os.environ.get("MAX_UPLOAD_MB", "500")) * 1024 * 1024
+MAX_SIDE = int(os.environ.get("VIDEO_MAX_SIDE", "720"))  # krótszy bok filmu w px, 0 = bez zmniejszania
+CRF = os.environ.get("VIDEO_CRF", "28")                   # jakość H.264: wyższa liczba = mniejszy plik
+AUDIO_KBPS = os.environ.get("AUDIO_KBPS", "96")
 
 # ---------------------------------------------------------------- database
 
@@ -197,6 +200,7 @@ def download(r):
     thumb = next((p for p in files if p.suffix.lower() in THUMB_EXT), None)
     if not video:
         raise RuntimeError("yt-dlp nie zapisał pliku wideo")
+    video = optimize_downloaded(video, dest)
 
     desc = info.get("description") or ""
     run(
@@ -222,25 +226,56 @@ def run_ff(cmd, timeout=1800):
     return p.stdout
 
 
+def probe_video(path):
+    """Zwraca kodek, wymiary i długość pierwszego strumienia wideo (albo None)."""
+    try:
+        d = json.loads(run_ff(["ffprobe", "-v", "error", "-print_format", "json",
+                               "-show_streams", "-show_format", str(path)], 60))
+    except Exception:
+        return None
+    v = next((x for x in d.get("streams", [])
+              if x.get("codec_type") == "video" and not x.get("disposition", {}).get("attached_pic")), None)
+    if not v:
+        return None
+    dur = float(d.get("format", {}).get("duration") or v.get("duration") or 0) or None
+    return {"codec": v.get("codec_name"), "w": v.get("width") or 0, "h": v.get("height") or 0, "duration": dur}
+
+
+def transcode(src, dst):
+    """MP4 (H.264 + AAC), krótszy bok maks. MAX_SIDE px (mniejszych filmów nie powiększa)."""
+    cmd = ["ffmpeg", "-y", "-v", "error", "-i", str(src), "-map", "0:v:0", "-map", "0:a:0?", "-sn"]
+    if MAX_SIDE > 0:
+        cmd += ["-vf", f"scale='if(gt(iw,ih),-2,min({MAX_SIDE},iw))':'if(gt(iw,ih),min({MAX_SIDE},ih),-2)'"]
+    cmd += ["-c:v", "libx264", "-preset", "veryfast", "-crf", CRF, "-pix_fmt", "yuv420p",
+            "-c:a", "aac", "-b:a", f"{AUDIO_KBPS}k", "-movflags", "+faststart", str(dst)]
+    run_ff(cmd)
+
+
+def optimize_downloaded(video, dest):
+    """Film z linku: konwertuje tylko, gdy kodek nie jest H.264 albo film jest większy niż limit."""
+    meta = probe_video(video)
+    too_big = MAX_SIDE > 0 and meta and min(meta["w"], meta["h"]) > MAX_SIDE
+    if not meta or (meta["codec"] == "h264" and not too_big):
+        return video
+    tmp = dest / "video_opt.mp4"
+    try:
+        transcode(video, tmp)
+    except Exception:
+        tmp.unlink(missing_ok=True)
+        return video  # zostaw oryginał, jeśli konwersja się nie uda
+    video.unlink(missing_ok=True)
+    return tmp.rename(dest / "video.mp4")
+
+
 def process_upload(r):
-    """Sprawdza wgrany plik, zapisuje go jako MP4 (H.264) i robi miniaturę."""
+    """Sprawdza wgrany plik, kompresuje go do MP4 (H.264) i robi miniaturę."""
     dest = MEDIA / str(r["id"])
     src, mp4, thumb = dest / "upload.tmp", dest / "video.mp4", dest / "thumb.jpg"
-    try:
-        probe = json.loads(run_ff(["ffprobe", "-v", "error", "-print_format", "json",
-                                   "-show_streams", "-show_format", str(src)], 60))
-    except Exception:
+    meta = probe_video(src)
+    if not meta:
         raise RuntimeError("To nie wygląda na plik wideo")
-    v = next((s for s in probe.get("streams", [])
-              if s.get("codec_type") == "video" and not s.get("disposition", {}).get("attached_pic")), None)
-    if not v:
-        raise RuntimeError("W pliku nie ma obrazu wideo")
-    duration = float(probe.get("format", {}).get("duration") or v.get("duration") or 0) or None
-    copy_video = v.get("codec_name") == "h264" and v.get("pix_fmt") in ("yuv420p", "yuvj420p")
-    cmd = ["ffmpeg", "-y", "-v", "error", "-i", str(src), "-map", "0:v:0", "-map", "0:a:0?", "-sn"]
-    cmd += ["-c:v", "copy"] if copy_video else ["-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p"]
-    cmd += ["-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart", str(mp4)]
-    run_ff(cmd)
+    duration = meta["duration"]
+    transcode(src, mp4)
     try:
         run_ff(["ffmpeg", "-y", "-v", "error", "-ss", str(min(1.0, (duration or 2) / 2)), "-i", str(mp4),
                 "-frames:v", "1", "-vf", "scale=480:-2", str(thumb)], 120)
