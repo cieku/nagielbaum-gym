@@ -25,6 +25,13 @@ details.bf summary{cursor:pointer;font-weight:600}
 .zone.on{fill:var(--acc)}
 .zchips{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
 .meta .bp{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.drop{position:relative;display:grid;justify-items:center;gap:6px;padding:22px 14px;border:2px dashed var(--line);border-radius:12px;background:var(--card);text-align:center;cursor:pointer;color:var(--mut);font-weight:400;transition:border-color .12s,background .12s}
+.drop:hover,.drop.over,.drop:focus-within{border-color:var(--acc)}
+.drop.over{background:var(--bg)}
+.drop.has{border-style:solid;border-color:var(--acc)}
+.drop b{color:var(--ink);font-size:1rem;word-break:break-all}
+.drop span{font-size:.85rem}
+.drop input{position:absolute;width:1px;height:1px;opacity:0;pointer-events:none}
 .tiles{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
 .tile{padding:10px 6px;border:1px solid var(--line);border-radius:10px;background:var(--card);text-align:center}
 .tile b{display:block;font-size:1.8rem;line-height:1.1;font-weight:800}
@@ -212,7 +219,7 @@ function openSheet(id) {
   openId = id;
   const ready = i.status === 'ready';
   $('#sheet').innerHTML = `
-    ${ready ? (i.video_url ? `<video src="${i.video_url}" poster="${i.thumb_url || ''}" controls loop playsinline></video>` : '<p style="margin:0;color:var(--mut)">Seria bez filmu.</p>')
+    ${ready ? (i.video_url ? `<video src="${i.video_url}" poster="${i.thumb_url || ''}" controls loop playsinline></video>` : '<div class="row" style="align-items:center"><span style="color:var(--mut)">Seria bez filmu.</span><button id="addVideo" type="button" class="primary" style="flex:none">Dodaj film</button></div>')
       : i.status === 'error' ? `<p class="err">${esc(i.error)}</p><button id="retry" class="primary">Spróbuj ponownie</button>`
       : '<p>Film jest w trakcie przygotowania. Możesz już uzupełnić nazwę i ćwiczenia.</p>'}
     <label>Nazwa serii<input id="fTitle" value="${esc(i.title)}"></label>
@@ -293,6 +300,7 @@ $('#sheet').addEventListener('click', async e => {
       const a = draft[n].start ?? 0;
       loopRange(vid, a, draft[n].end > a ? draft[n].end : null);
     }
+    if (b.id === 'addVideo') { await saveDraft(); await load(); openAdd(openId); }
     if (b.id === 'close') $('#dlg').close();
     if (b.id === 'retry') { await api(`/api/exercises/${openId}/retry`, {method: 'POST'}); $('#dlg').close(); await load(); }
     if (b.id === 'save') { await saveDraft(); $('#dlg').close(); await load(); }
@@ -797,37 +805,61 @@ $('#histSheet').addEventListener('click', async e => {
 });
 $('#hist').addEventListener('click', e => { if (e.target === $('#hist')) $('#hist').close(); });
 
-/* ---------- dodawanie serii ---------- */
-let addMode = 'upload', maxUploadMb = 500;
+/* ---------- dodawanie serii i filmu ---------- */
+let addMode = 'upload', addTarget = null, maxUploadMb = 500;
 const ADD_MODES = {upload: 'Wgraj film', link: 'Z linku', blank: 'Bez filmu'};
+const UP_ICON = '<svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 16V4M7 9l5-5 5 5M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/></svg>';
 
 function renderAdd() {
+  const attach = addTarget != null;
+  const modes = attach ? {upload: ADD_MODES.upload, link: ADD_MODES.link} : ADD_MODES;
   const fields = {
-    upload: `<label>Plik wideo<input id="aFile" type="file" accept="video/*" required></label>
-      <small style="color:var(--mut)">Do ${maxUploadMb} MB. W razie potrzeby film zostanie przekonwertowany, żeby działał w przeglądarce.</small>
+    upload: `<label class="drop" id="drop">
+        <input id="aFile" type="file" accept="video/*">
+        ${UP_ICON}<b id="dropTitle">Wybierz plik lub upuść go tutaj</b>
+        <span id="dropSub">Wideo do ${maxUploadMb} MB. W razie potrzeby zostanie przekonwertowane, żeby działało w przeglądarce.</span>
+      </label>
       <progress id="aProg" max="100" value="0" hidden style="width:100%"></progress>`,
     link: `<label>Link do filmu<input id="aUrl" type="url" required placeholder="https://www.instagram.com/p/…"></label>
       <small style="color:var(--mut)">Instagram, YouTube i inne serwisy obsługiwane przez yt-dlp.</small>`,
     blank: '<small style="color:var(--mut)">Seria bez filmu: same ćwiczenia z powtórzeniami lub czasem. Nazwa jest wymagana.</small>',
   }[addMode];
-  $('#addSheet').innerHTML = `<h2 style="margin:0">Dodaj serię</h2>
-    <div class="zchips" role="group" aria-label="Sposób dodania">${Object.entries(ADD_MODES).map(([k, v]) =>
+  $('#addSheet').innerHTML = `<h2 style="margin:0">${attach ? 'Dodaj film do serii' : 'Dodaj serię'}</h2>
+    <div class="zchips" role="group" aria-label="Sposób dodania">${Object.entries(modes).map(([k, v]) =>
       `<button type="button" class="chip" data-mode="${k}" aria-pressed="${k === addMode}">${v}</button>`).join('')}</div>
     <form class="steps">
       ${fields}
-      <label>Nazwa serii${addMode === 'blank' ? '' : ' (opcjonalnie)'}<input id="aTitle" ${addMode === 'blank' ? 'required' : ''}></label>
+      ${attach ? '' : `<label>Nazwa serii${addMode === 'blank' ? '' : ' (opcjonalnie)'}<input id="aTitle" ${addMode === 'blank' ? 'required' : ''}></label>`}
       <div id="aMsg" class="err" role="alert"></div>
       <div class="row"><button class="primary" id="aGo">${{upload: 'Wgraj', link: 'Pobierz', blank: 'Utwórz'}[addMode]}</button>
         <button type="button" id="aCancel">Anuluj</button></div>
     </form>`;
+  if (addMode === 'upload') bindDrop();
 }
 
-function uploadFile(file, title) {
+function bindDrop() {
+  const drop = $('#drop'), inp = $('#aFile');
+  const show = () => {
+    const f = inp.files[0];
+    drop.classList.toggle('has', !!f);
+    $('#dropTitle').textContent = f ? f.name : 'Wybierz plik lub upuść go tutaj';
+    $('#dropSub').textContent = f ? `${(f.size / 1048576).toFixed(1)} MB · kliknij, aby wybrać inny`
+      : `Wideo do ${maxUploadMb} MB. W razie potrzeby zostanie przekonwertowane, żeby działało w przeglądarce.`;
+  };
+  inp.onchange = show;
+  ['dragenter', 'dragover'].forEach(t => drop.addEventListener(t, e => { e.preventDefault(); drop.classList.add('over'); }));
+  ['dragleave', 'drop'].forEach(t => drop.addEventListener(t, e => { e.preventDefault(); drop.classList.remove('over'); }));
+  drop.addEventListener('drop', e => {
+    if (e.dataTransfer.files.length) { inp.files = e.dataTransfer.files; show(); }
+  });
+}
+
+function uploadFile(file, url) {
   return new Promise((resolve, reject) => {
     if (!file) return reject(new Error('Wybierz plik'));
     if (file.size > maxUploadMb * 1048576) return reject(new Error(`Plik jest za duży (limit ${maxUploadMb} MB)`));
     const x = new XMLHttpRequest(), bar = $('#aProg');
-    x.open('POST', `/api/exercises/upload?title=${encodeURIComponent(title)}`);
+    x.open('POST', url);
     x.setRequestHeader('X-Filename', encodeURIComponent(file.name));
     bar.hidden = false;
     x.upload.onprogress = e => { if (e.lengthComputable) bar.value = e.loaded / e.total * 100; };
@@ -842,7 +874,14 @@ function uploadFile(file, title) {
   });
 }
 
-$('#addBtn').onclick = () => { renderAdd(); $('#add').showModal(); };
+function openAdd(target = null) {
+  addTarget = target;
+  if (target != null && addMode === 'blank') addMode = 'upload';
+  renderAdd();
+  $('#add').showModal();
+}
+$('#addBtn').onclick = () => openAdd();
+$('#add').addEventListener('close', () => { addTarget = null; });
 $('#addSheet').addEventListener('click', e => {
   const b = e.target.closest('button');
   if (!b) return;
@@ -851,15 +890,23 @@ $('#addSheet').addEventListener('click', e => {
 });
 $('#addSheet').addEventListener('submit', async e => {
   e.preventDefault();
-  const msg = $('#aMsg'), go = $('#aGo'), title = $('#aTitle').value.trim();
+  const attach = addTarget != null, target = addTarget;
+  const msg = $('#aMsg'), go = $('#aGo'), title = $('#aTitle')?.value.trim() ?? '';
   msg.textContent = '';
   go.disabled = true;
   try {
     let made;
-    if (addMode === 'link') made = await api('/api/exercises', {method: 'POST', body: JSON.stringify({url: $('#aUrl').value, title})});
-    else if (addMode === 'blank') made = await api('/api/exercises/blank', {method: 'POST', body: JSON.stringify({title})});
-    else made = await uploadFile($('#aFile').files[0], title);
+    if (addMode === 'link') {
+      made = await api(attach ? `/api/exercises/${target}/video-link` : '/api/exercises',
+        {method: 'POST', body: JSON.stringify({url: $('#aUrl').value, title})});
+    } else if (addMode === 'blank') {
+      made = await api('/api/exercises/blank', {method: 'POST', body: JSON.stringify({title})});
+    } else {
+      made = await uploadFile($('#aFile').files[0],
+        attach ? `/api/exercises/${target}/video` : `/api/exercises/upload?title=${encodeURIComponent(title)}`);
+    }
     $('#add').close();
+    if (attach) $('#dlg').close();
     await load();
     if (addMode === 'blank') openSheet(made.id);
   } catch (err) { msg.textContent = err.message; go.disabled = false; }

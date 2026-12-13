@@ -508,21 +508,66 @@ async def upload_exercise(request: Request, title: str = "", user=Depends(curren
               (user["id"], f"upload:{fname[:200]}", name, time.time()))
     dest = MEDIA / str(eid)
     dest.mkdir(parents=True, exist_ok=True)
-    size = 0
     try:
-        with open(dest / "upload.tmp", "wb") as f:
-            async for chunk in request.stream():
-                size += len(chunk)
-                if size > MAX_UPLOAD:
-                    raise HTTPException(413, f"Plik jest za duży (limit {MAX_UPLOAD // 2**20} MB)")
-                f.write(chunk)
-        if size == 0:
-            raise HTTPException(400, "Plik jest pusty")
+        await save_body(request, dest / "upload.tmp")
     except BaseException:
         run("DELETE FROM exercises WHERE id=?", (eid,))
         shutil.rmtree(dest, ignore_errors=True)
         raise
     run("UPDATE exercises SET status='processing' WHERE id=?", (eid,))
+    return out(get_row(eid, user["id"]))
+
+
+async def save_body(request, path):
+    size = 0
+    with open(path, "wb") as f:
+        async for chunk in request.stream():
+            size += len(chunk)
+            if size > MAX_UPLOAD:
+                raise HTTPException(413, f"Plik jest za duży (limit {MAX_UPLOAD // 2**20} MB)")
+            f.write(chunk)
+    if size == 0:
+        raise HTTPException(400, "Plik jest pusty")
+
+
+def row_without_video(eid, uid):
+    row = get_row(eid, uid)
+    if row["video"] or row["status"] != "ready":
+        raise HTTPException(409, "Ta seria ma już film albo jest w trakcie przetwarzania")
+    return row
+
+
+@app.post("/api/exercises/{eid}/video")
+async def attach_video_upload(eid: int, request: Request, user=Depends(current_user)):
+    """Dokłada wgrany film do serii, która go jeszcze nie ma."""
+    row_without_video(eid, user["id"])
+    if int(request.headers.get("content-length") or 0) > MAX_UPLOAD:
+        raise HTTPException(413, f"Plik jest za duży (limit {MAX_UPLOAD // 2**20} MB)")
+    fname = unquote(request.headers.get("x-filename", ""))
+    dest = MEDIA / str(eid)
+    dest.mkdir(parents=True, exist_ok=True)
+    try:
+        await save_body(request, dest / "upload.tmp")
+    except BaseException:
+        (dest / "upload.tmp").unlink(missing_ok=True)
+        raise
+    run("UPDATE exercises SET status='processing', url=?, error=NULL WHERE id=?", (f"upload:{fname[:200]}", eid))
+    return out(get_row(eid, user["id"]))
+
+
+class AttachLink(BaseModel):
+    url: str
+
+
+@app.post("/api/exercises/{eid}/video-link")
+def attach_video_link(eid: int, body: AttachLink, user=Depends(current_user)):
+    """Dokłada film pobrany z linku do serii, która go jeszcze nie ma."""
+    row_without_video(eid, user["id"])
+    url = body.url.strip()
+    key = source_key(url)
+    if rows("SELECT 1 FROM exercises WHERE source_key=? AND user_id=? AND id<>?", (key, user["id"], eid)):
+        raise HTTPException(409, "Ten film jest już w Twojej bibliotece")
+    run("UPDATE exercises SET status='queued', url=?, source_key=?, error=NULL WHERE id=?", (url, key, eid))
     return out(get_row(eid, user["id"]))
 
 

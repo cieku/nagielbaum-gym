@@ -4,7 +4,7 @@ Samodzielnie hostowana aplikacja webowa, która zamienia filmiki z ćwiczeniami 
 
 ## Funkcje
 
-- **Biblioteka serii:** jeden film to jedna seria. Serię dodasz na trzy sposoby: wgrywając własny plik wideo, wklejając link (pobieranie robi `yt-dlp`: Instagram, YouTube i inne obsługiwane serwisy) albo tworząc serię bez filmu.
+- **Biblioteka serii:** jeden film to jedna seria. Serię dodasz na trzy sposoby: wgrywając własny plik wideo, wklejając link (pobieranie robi `yt-dlp`: Instagram, YouTube i inne obsługiwane serwisy) albo tworząc serię bez filmu (film można dołożyć później).
 - **Ćwiczenia w serii:** każde ma nazwę oraz liczbę powtórzeń albo serie × sekundy i własny fragment filmu, który zapętla się podczas ćwiczenia.
 - **Tryb treningu:** pełny ekran, duży licznik powtórzeń, odliczanie dla ćwiczeń na czas z sygnałem, postęp w stylu 5/7.
 - **Historia:** oznaczasz trening jako wykonany i widzisz statystyki częstotliwości (tygodnie, ranking serii).
