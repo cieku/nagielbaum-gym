@@ -161,11 +161,20 @@ def norm_step(s):
     return {"start": None, "end": None, "video_id": None, **s}
 
 
+def dir_size(p):
+    """Suma rozmiarów plików w katalogu filmu (film, miniatura, ewentualny plik tymczasowy)."""
+    try:
+        return sum(f.stat().st_size for f in p.iterdir() if f.is_file())
+    except OSError:
+        return 0
+
+
 def video_out(v):
     d = {k: v[k] for k in ("id", "series_id", "title", "status", "error", "duration", "uploader", "source_description")}
     d["video_url"] = f"/media/{v['video']}" if v["video"] else None
     d["thumb_url"] = f"/media/{v['thumb']}" if v["thumb"] else None
     d["link"] = v["url"] if v["url"].startswith("http") else None
+    d["size"] = dir_size(MEDIA / str(v["id"]))
     return d
 
 
@@ -805,6 +814,29 @@ def media(vid: int, name: str, user=Depends(current_user)):
     if Path(name).name != name or not p.is_file():
         raise HTTPException(404, "Brak pliku")
     return FileResponse(p)
+
+
+# --- miejsce na dysku
+
+@app.get("/api/storage")
+def storage(user=Depends(current_user)):
+    """Ile miejsca zajmują filmy: użytkownik widzi swoje, administrator także wszystkich i dysk serwera."""
+    vids = rows("SELECT id, user_id FROM videos")
+    sizes = {v["id"]: dir_size(MEDIA / str(v["id"])) for v in vids}
+    mine = [v for v in vids if v["user_id"] == user["id"]]
+    res = {"used": sum(sizes[v["id"]] for v in mine), "videos": len(mine)}
+    if user["is_admin"]:
+        disk = shutil.disk_usage(MEDIA)
+        res["disk"] = {"total": disk.total, "free": disk.free}
+        res["users"] = [
+            {"username": u["username"],
+             "used": sum(sizes[v["id"]] for v in vids if v["user_id"] == u["id"]),
+             "videos": sum(1 for v in vids if v["user_id"] == u["id"])}
+            for u in rows("SELECT id, username FROM users ORDER BY id")
+        ]
+        on_disk = sum(dir_size(p) for p in MEDIA.iterdir() if p.is_dir())
+        res["other"] = max(0, on_disk - sum(sizes.values()))  # pliki, których nie ma w bazie
+    return res
 
 
 # --- historia

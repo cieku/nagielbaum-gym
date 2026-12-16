@@ -76,6 +76,9 @@ dialog::backdrop{background:rgba(10,16,26,.6)}
 .vthumb{width:48px;height:60px;flex:none;border-radius:6px;overflow:hidden;background:var(--line)}
 .vthumb img{width:100%;height:100%;object-fit:cover;display:block}
 .vmeta{flex:1;min-width:0;display:grid;gap:2px}
+.stor{height:8px;border-radius:4px;background:var(--line);overflow:hidden}
+.stor i{display:block;height:100%;background:var(--acc)}
+.urow{display:flex;justify-content:space-between;gap:8px}
 label{display:grid;gap:4px;font-weight:600;font-size:.92rem}
 .row{display:flex;gap:8px;flex-wrap:wrap}
 .row>*{flex:1}
@@ -210,6 +213,11 @@ async function load() {
 
 const dur = s => s ? `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}` : '';
 
+function fmtSize(b) {
+  if (!b) return '';
+  const f = (n, d) => n.toFixed(d).replace('.', ',');
+  return b < 1024 ** 2 ? `${Math.max(1, Math.round(b / 1024))} KB` : b < 1024 ** 3 ? `${f(b / 1024 ** 2, 1)} MB` : `${f(b / 1024 ** 3, 2)} GB`;
+}
 const vBusy = v => v.status === 'processing' ? 'Przetwarzanie…' : v.status === 'uploading' ? 'Wysyłanie…' : 'Pobieranie…';
 const cur = () => items.find(x => x.id === openId);
 
@@ -222,7 +230,7 @@ function render() {
     (!q || (i.title + ' ' + i.steps.map(s => s.name).join(' ') + ' ' + i.tags.join(' ')).toLowerCase().includes(q)));
   $('#grid').innerHTML = list.length ? list.map(i => {
     const vs = i.videos, busy = vs.find(v => !['ready', 'error'].includes(v.status)), bad = vs.find(v => v.status === 'error');
-    const state = [count(i.steps.length), vs.length ? `${vs.length} ${plural(vs.length, ['film', 'filmy', 'filmów'])}` : ''].filter(Boolean).join(' · ');
+    const state = [count(i.steps.length), vs.length ? `${vs.length} ${plural(vs.length, ['film', 'filmy', 'filmów'])}` : '', fmtSize(vs.reduce((a, v) => a + (v.size || 0), 0))].filter(Boolean).join(' · ');
     const flag = busy ? `<small>${vBusy(busy)}</small>` : bad ? '<small class="err">Błąd filmu</small>' : '';
     const tv = vs.find(v => v.thumb_url);
     const thumb = tv ? `<img src="${tv.thumb_url}" alt="" loading="lazy">` : busy ? vBusy(busy) : bad ? 'Nie udało się dodać filmu' : 'Bez filmu';
@@ -240,7 +248,7 @@ function openSheet(id) {
     <label>Nazwa serii<input id="fTitle" value="${esc(i.title)}"></label>
     <label>Tagi (po przecinku)<input id="fTags" value="${esc(i.tags.join(', '))}"></label>
     <div class="steps"><b>Partie ciała</b><div id="bpEdit"></div></div>
-    <div class="steps"><b>Filmy w serii</b><div class="steps" id="vidList"></div>
+    <div class="steps"><b>Filmy w serii <small id="vidTotal" style="font-weight:400;color:var(--mut)"></small></b><div class="steps" id="vidList"></div>
       <button id="addVideo" type="button">Dodaj film</button></div>
     <div class="steps"><b>Ćwiczenia w serii</b><div class="steps" id="stepList"></div><button id="addStep" type="button">Dodaj ćwiczenie</button></div>
     <label>Notatki<textarea id="fNotes" rows="2">${esc(i.notes)}</textarea></label>
@@ -284,11 +292,13 @@ function syncPlayer(n) {
 function renderVideos() {
   const i = cur();
   if (!i) return;
+  const total = fmtSize(i.videos.reduce((a, v) => a + (v.size || 0), 0));
+  $('#vidTotal').textContent = total ? `· razem ${total}` : '';
   $('#vidList').innerHTML = i.videos.length ? i.videos.map(v => `<div class="vrow" data-vid="${v.id}">
     <div class="vhead">
       <div class="vthumb">${v.thumb_url ? `<img src="${v.thumb_url}" alt="">` : ''}</div>
       <div class="vmeta"><input class="vTitle" value="${esc(v.title)}" placeholder="Nazwa filmu" aria-label="Nazwa filmu">
-        <small>${v.status === 'ready' ? dur(v.duration) : v.status === 'error' ? `<span class="err">${esc(v.error)}</span>` : vBusy(v)}</small></div>
+        <small>${v.status === 'ready' ? [dur(v.duration), fmtSize(v.size)].filter(Boolean).join(' · ') : v.status === 'error' ? `<span class="err">${esc(v.error)}</span>` : vBusy(v)}</small></div>
     </div>
     <div class="spec">
       ${v.video_url ? '<button type="button" data-act="vplay">Odtwórz</button>' : ''}
@@ -690,9 +700,17 @@ $('#authForm').addEventListener('submit', async e => {
 });
 
 async function openAcct() {
-  const users = me.admin ? await api('/api/users') : [];
+  const [users, st] = await Promise.all([me.admin ? api('/api/users') : [], api('/api/storage')]);
+  const pct = st.disk ? Math.round((st.disk.total - st.disk.free) / st.disk.total * 100) : 0;
   $('#acctSheet').innerHTML = `
     <h2 style="margin:0">Konto: ${esc(me.username)}</h2>
+    <div class="steps"><b>Miejsce na dysku</b>
+      <div>Twoje filmy: <b>${fmtSize(st.used) || '0 KB'}</b> (${st.videos} ${plural(st.videos, ['film', 'filmy', 'filmów'])})</div>
+      ${st.disk ? `<div class="stor" role="img" aria-label="Zajęte ${pct}% dysku"><i style="width:${pct}%"></i></div>
+        <small style="color:var(--mut)">Wolne na dysku serwera: ${fmtSize(st.disk.free)} z ${fmtSize(st.disk.total)} (zajęte ${pct}%)</small>
+        ${st.users.map(u => `<div class="urow"><span>${esc(u.username)}</span><span>${fmtSize(u.used) || '0 KB'} · ${u.videos} ${plural(u.videos, ['film', 'filmy', 'filmów'])}</span></div>`).join('')}
+        ${st.other ? `<div class="urow"><span>Pliki spoza biblioteki</span><span>${fmtSize(st.other)}</span></div>` : ''}` : ''}
+    </div>
     <form id="pwForm" class="steps"><b>Zmiana hasła</b>
       <input id="pwOld" type="password" placeholder="Obecne hasło" autocomplete="current-password" required>
       <input id="pwNew" type="password" placeholder="Nowe hasło (min. 8 znaków)" autocomplete="new-password" required minlength="8">
