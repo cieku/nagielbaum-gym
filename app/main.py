@@ -90,11 +90,48 @@ db.execute(
         title TEXT NOT NULL,
         done_at REAL NOT NULL)"""
 )
+VIDEOS = """CREATE TABLE IF NOT EXISTS videos(
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    series_id INTEGER NOT NULL,
+    user_id INTEGER,
+    title TEXT NOT NULL DEFAULT '',
+    url TEXT NOT NULL DEFAULT '',
+    source_key TEXT,
+    status TEXT NOT NULL DEFAULT 'queued',
+    error TEXT,
+    video TEXT,
+    thumb TEXT,
+    duration REAL,
+    uploader TEXT,
+    source_description TEXT,
+    created_at REAL NOT NULL
+)"""
+_had_videos = db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='videos'").fetchone()
+db.execute(VIDEOS)
+if not _had_videos:
+    # migracja: dotychczasowy film serii staje się jej pierwszym filmem (id filmu = id serii,
+    # więc pliki zostają tam, gdzie są), a wszystkie ćwiczenia wskazują na ten film
+    for _r in db.execute("SELECT * FROM exercises WHERE url<>'' AND url NOT LIKE 'blank:%'").fetchall():
+        if _r["status"] == "uploading":
+            continue
+        db.execute(
+            """INSERT INTO videos(id, series_id, user_id, title, url, source_key, status, error, video, thumb,
+               duration, uploader, source_description, created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+            (_r["id"], _r["id"], _r["user_id"], _r["title"], _r["url"], _r["source_key"], _r["status"], _r["error"],
+             _r["video"], _r["thumb"], _r["duration"], _r["uploader"], _r["source_description"], _r["created_at"]),
+        )
+        _steps = [({**x} if isinstance(x, dict) else {"name": x, "type": "reps", "sets": 1, "value": 10})
+                  for x in json.loads(_r["steps"])]
+        for _x in _steps:
+            _x["video_id"] = _r["id"]
+        db.execute("UPDATE exercises SET steps=?, status='ready' WHERE id=?",
+                   (json.dumps(_steps, ensure_ascii=False), _r["id"]))
 # po restarcie przerwane pobieranie wraca do kolejki
-db.execute("UPDATE exercises SET status='queued' WHERE status='downloading'")
+db.execute("UPDATE videos SET status='queued' WHERE status='downloading'")
 # przerwane wysyłanie pliku nie zostawia po sobie wpisu
-for _r in db.execute("SELECT id FROM exercises WHERE status='uploading'").fetchall():
+for _r in db.execute("SELECT id FROM videos WHERE status='uploading'").fetchall():
     shutil.rmtree(MEDIA / str(_r["id"]), ignore_errors=True)
+db.execute("DELETE FROM videos WHERE status='uploading'")
 db.execute("DELETE FROM exercises WHERE status='uploading'")
 db.commit()
 
@@ -120,19 +157,44 @@ def get_row(eid, uid):
 
 def norm_step(s):
     if isinstance(s, str):  # stary format: sam tekst
-        return {"name": s, "type": "reps", "sets": 1, "value": 10, "start": None, "end": None}
-    return {"start": None, "end": None, **s}
+        s = {"name": s, "type": "reps", "sets": 1, "value": 10}
+    return {"start": None, "end": None, "video_id": None, **s}
 
 
-def out(r):
+def video_out(v):
+    d = {k: v[k] for k in ("id", "series_id", "title", "status", "error", "duration", "uploader", "source_description")}
+    d["video_url"] = f"/media/{v['video']}" if v["video"] else None
+    d["thumb_url"] = f"/media/{v['thumb']}" if v["thumb"] else None
+    d["link"] = v["url"] if v["url"].startswith("http") else None
+    return d
+
+
+def series_out(r, vids):
     d = dict(r)
+    for k in ("url", "source_key", "uploader", "source_description", "status", "error", "video", "thumb",
+              "duration", "kind", "user_id"):
+        d.pop(k, None)
     d["steps"] = [norm_step(s) for s in json.loads(d["steps"])]
     d["tags"] = json.loads(d["tags"])
     d["body"] = json.loads(d["body"])
-    d.pop("kind", None)
-    d["video_url"] = f"/media/{d['video']}" if d["video"] else None
-    d["thumb_url"] = f"/media/{d['thumb']}" if d["thumb"] else None
+    d["videos"] = [video_out(v) for v in vids]
     return d
+
+
+def series_list(uid, eid=None):
+    ss = rows("SELECT * FROM exercises WHERE user_id=?" + (" AND id=?" if eid else "") + " ORDER BY id DESC",
+              (uid, eid) if eid else (uid,))
+    by = {}
+    for v in rows("SELECT * FROM videos WHERE user_id=? ORDER BY id", (uid,)):
+        by.setdefault(v["series_id"], []).append(v)
+    return [series_out(s, by.get(s["id"], [])) for s in ss]
+
+
+def series_one(uid, eid):
+    r = series_list(uid, eid)
+    if not r:
+        raise HTTPException(404, "Nie ma takiej serii")
+    return r[0]
 
 
 def source_key(url):
@@ -168,7 +230,7 @@ def probe_duration(path):
 
 
 def fail(eid, msg):
-    run("UPDATE exercises SET status='error', error=? WHERE id=?", (msg[-400:], eid))
+    run("UPDATE videos SET status='error', error=? WHERE id=?", (msg[-400:], eid))
 
 
 def download(r):
@@ -203,19 +265,21 @@ def download(r):
     video = optimize_downloaded(video, dest)
 
     desc = info.get("description") or ""
+    title = r["title"] or first_sentence(desc) or info.get("uploader") or f"Film {r['id']}"
     run(
-        """UPDATE exercises SET status='ready', error=NULL, video=?, thumb=?,
-           duration=?, uploader=?, source_description=?, title=? WHERE id=?""",
+        """UPDATE videos SET status='ready', error=NULL, video=?, thumb=?, duration=?, uploader=?,
+           source_description=?, title=? WHERE id=?""",
         (
             f"{r['id']}/{video.name}",
             f"{r['id']}/{thumb.name}" if thumb else None,
             info.get("duration") or probe_duration(video),
             info.get("uploader"),
             desc,
-            r["title"] or first_sentence(desc) or f"Ćwiczenie {r['id']}",
+            title,
             r["id"],
         ),
     )
+    run("UPDATE exercises SET title=? WHERE id=? AND title=''", (title, r["series_id"]))  # seria bez nazwy dostaje nazwę z filmu
 
 
 def run_ff(cmd, timeout=1800):
@@ -283,26 +347,26 @@ def process_upload(r):
     except Exception:
         thumb_rel = None
     src.unlink(missing_ok=True)
-    run("UPDATE exercises SET status='ready', error=NULL, video=?, thumb=?, duration=? WHERE id=?",
+    run("UPDATE videos SET status='ready', error=NULL, video=?, thumb=?, duration=? WHERE id=?",
         (f"{r['id']}/video.mp4", thumb_rel, duration, r["id"]))
 
 
 def worker():
     while True:
         try:
-            proc = rows("SELECT * FROM exercises WHERE status='processing' ORDER BY id LIMIT 1")
+            proc = rows("SELECT * FROM videos WHERE status='processing' ORDER BY id LIMIT 1")
             if proc:
                 try:
                     process_upload(proc[0])
                 except Exception as e:
                     fail(proc[0]["id"], str(e))
                 continue
-            queued = rows("SELECT * FROM exercises WHERE status='queued' ORDER BY id LIMIT 1")
+            queued = rows("SELECT * FROM videos WHERE status='queued' ORDER BY id LIMIT 1")
             if not queued:
                 time.sleep(3)
                 continue
             r = queued[0]
-            run("UPDATE exercises SET status='downloading', error=NULL WHERE id=?", (r["id"],))
+            run("UPDATE videos SET status='downloading', error=NULL WHERE id=?", (r["id"],))
             try:
                 download(r)
             except Exception as e:
@@ -412,6 +476,7 @@ def setup(body: Creds, response: Response):
     uid = run("INSERT INTO users(username, pw, is_admin, created_at) VALUES(?,?,1,?)",
               (name, hash_pw(body.password), time.time()))
     run("UPDATE exercises SET user_id=? WHERE user_id IS NULL", (uid,))  # stare wpisy trafiają do admina
+    run("UPDATE videos SET user_id=? WHERE user_id IS NULL", (uid,))
     start_session(response, uid)
     return {"status": "ok"}
 
@@ -480,8 +545,9 @@ def reset_password(uid: int, body: NewPw, _=Depends(admin_user)):
 def delete_user(uid: int, admin=Depends(admin_user)):
     if uid == admin["id"]:
         raise HTTPException(400, "Nie możesz usunąć własnego konta")
-    for r in rows("SELECT id FROM exercises WHERE user_id=?", (uid,)):
+    for r in rows("SELECT id FROM videos WHERE user_id=?", (uid,)):
         shutil.rmtree(MEDIA / str(r["id"]), ignore_errors=True)
+    run("DELETE FROM videos WHERE user_id=?", (uid,))
     run("DELETE FROM exercises WHERE user_id=?", (uid,))
     run("DELETE FROM sessions WHERE user_id=?", (uid,))
     run("DELETE FROM history WHERE user_id=?", (uid,))
@@ -489,8 +555,7 @@ def delete_user(uid: int, admin=Depends(admin_user)):
     return {"status": "ok"}
 
 
-# ---------------------------------------------------------------- ćwiczenia
-
+# ---------------------------------------------------------------- serie i filmy
 
 REGIONS = {"neck", "shoulders", "chest", "biceps", "triceps", "forearms", "abs", "hips",
            "upper_back", "lower_back", "glutes", "quads", "hamstrings", "calves"}
@@ -507,6 +572,7 @@ class Step(BaseModel):
     type: Literal["reps", "time"] = "reps"  # powtórzenia albo sekundy
     sets: int = Field(1, ge=1, le=99)
     value: int = Field(10, ge=1, le=9999)
+    video_id: int | None = None  # film z tej serii, z którego jest ćwiczenie (albo brak)
     start: float | None = Field(None, ge=0)  # fragment filmu, w sekundach
     end: float | None = Field(None, ge=0)
 
@@ -523,34 +589,28 @@ class Blank(BaseModel):
     title: str
 
 
-@app.post("/api/exercises/blank")
-def add_blank(body: Blank, user=Depends(current_user)):
-    title = body.title.strip()
-    if not title:
-        raise HTTPException(400, "Podaj nazwę serii")
-    eid = run("INSERT INTO exercises(user_id, url, source_key, title, status, created_at) VALUES(?,?,NULL,?,'ready',?)",
-              (user["id"], "blank:", title[:200], time.time()))
-    return out(get_row(eid, user["id"]))
+class AttachLink(BaseModel):
+    url: str
+    title: str = ""
 
 
-@app.post("/api/exercises/upload")
-async def upload_exercise(request: Request, title: str = "", user=Depends(current_user)):
-    fname = unquote(request.headers.get("x-filename", ""))
-    if int(request.headers.get("content-length") or 0) > MAX_UPLOAD:
-        raise HTTPException(413, f"Plik jest za duży (limit {MAX_UPLOAD // 2**20} MB)")
-    name = (title.strip() or Path(fname).stem.strip() or "Nowa seria")[:200]
-    eid = run("INSERT INTO exercises(user_id, url, source_key, title, status, created_at) VALUES(?,?,NULL,?,'uploading',?)",
-              (user["id"], f"upload:{fname[:200]}", name, time.time()))
-    dest = MEDIA / str(eid)
-    dest.mkdir(parents=True, exist_ok=True)
-    try:
-        await save_body(request, dest / "upload.tmp")
-    except BaseException:
-        run("DELETE FROM exercises WHERE id=?", (eid,))
-        shutil.rmtree(dest, ignore_errors=True)
-        raise
-    run("UPDATE exercises SET status='processing' WHERE id=?", (eid,))
-    return out(get_row(eid, user["id"]))
+class VideoPatch(BaseModel):
+    title: str
+
+
+class Done(BaseModel):
+    exercise_id: int
+
+
+def get_video(vid, uid):
+    r = rows("SELECT * FROM videos WHERE id=? AND user_id=?", (vid, uid))
+    if not r:
+        raise HTTPException(404, "Nie ma takiego filmu")
+    return r[0]
+
+
+def file_title(fname, title):
+    return (title.strip() or Path(fname).stem.strip() or "Nowy film")[:200]
 
 
 async def save_body(request, path):
@@ -565,69 +625,79 @@ async def save_body(request, path):
         raise HTTPException(400, "Plik jest pusty")
 
 
-def row_without_video(eid, uid):
-    row = get_row(eid, uid)
-    if row["video"] or row["status"] != "ready":
-        raise HTTPException(409, "Ta seria ma już film albo jest w trakcie przetwarzania")
-    return row
-
-
-@app.post("/api/exercises/{eid}/video")
-async def attach_video_upload(eid: int, request: Request, user=Depends(current_user)):
-    """Dokłada wgrany film do serii, która go jeszcze nie ma."""
-    row_without_video(eid, user["id"])
+def too_big(request):
     if int(request.headers.get("content-length") or 0) > MAX_UPLOAD:
         raise HTTPException(413, f"Plik jest za duży (limit {MAX_UPLOAD // 2**20} MB)")
+
+
+def add_video_row(sid, uid, title, url, status, key=None):
+    return run("INSERT INTO videos(series_id, user_id, title, url, source_key, status, created_at) VALUES(?,?,?,?,?,?,?)",
+               (sid, uid, title, url, key, status, time.time()))
+
+
+def drop_video_refs(sid, vid):
+    r = rows("SELECT steps FROM exercises WHERE id=?", (sid,))[0]
+    steps = [norm_step(s) for s in json.loads(r["steps"])]
+    for s in steps:
+        if s.get("video_id") == vid:
+            s["video_id"] = s["start"] = s["end"] = None
+    run("UPDATE exercises SET steps=? WHERE id=?", (json.dumps(steps, ensure_ascii=False), sid))
+
+
+# --- serie
+
+@app.post("/api/exercises/blank")
+def add_blank(body: Blank, user=Depends(current_user)):
+    title = body.title.strip()
+    if not title:
+        raise HTTPException(400, "Podaj nazwę serii")
+    sid = run("INSERT INTO exercises(user_id, url, source_key, title, status, created_at) VALUES(?,?,NULL,?,'ready',?)",
+              (user["id"], "", title[:200], time.time()))
+    return series_one(user["id"], sid)
+
+
+@app.post("/api/exercises/upload")
+async def upload_exercise(request: Request, title: str = "", user=Depends(current_user)):
+    """Nowa seria z jednym wgranym filmem."""
+    uid = user["id"]
+    too_big(request)
     fname = unquote(request.headers.get("x-filename", ""))
-    dest = MEDIA / str(eid)
+    name = file_title(fname, title)
+    sid = run("INSERT INTO exercises(user_id, url, source_key, title, status, created_at) VALUES(?,?,NULL,?,'uploading',?)",
+              (uid, "", name, time.time()))
+    vid = add_video_row(sid, uid, name, f"upload:{fname[:200]}", "uploading")
+    dest = MEDIA / str(vid)
     dest.mkdir(parents=True, exist_ok=True)
     try:
         await save_body(request, dest / "upload.tmp")
     except BaseException:
-        (dest / "upload.tmp").unlink(missing_ok=True)
+        run("DELETE FROM videos WHERE id=?", (vid,))
+        run("DELETE FROM exercises WHERE id=?", (sid,))
+        shutil.rmtree(dest, ignore_errors=True)
         raise
-    run("UPDATE exercises SET status='processing', url=?, error=NULL WHERE id=?", (f"upload:{fname[:200]}", eid))
-    return out(get_row(eid, user["id"]))
-
-
-class AttachLink(BaseModel):
-    url: str
-
-
-@app.post("/api/exercises/{eid}/video-link")
-def attach_video_link(eid: int, body: AttachLink, user=Depends(current_user)):
-    """Dokłada film pobrany z linku do serii, która go jeszcze nie ma."""
-    row_without_video(eid, user["id"])
-    url = body.url.strip()
-    key = source_key(url)
-    if rows("SELECT 1 FROM exercises WHERE source_key=? AND user_id=? AND id<>?", (key, user["id"], eid)):
-        raise HTTPException(409, "Ten film jest już w Twojej bibliotece")
-    run("UPDATE exercises SET status='queued', url=?, source_key=?, error=NULL WHERE id=?", (url, key, eid))
-    return out(get_row(eid, user["id"]))
+    run("UPDATE videos SET status='processing' WHERE id=?", (vid,))
+    run("UPDATE exercises SET status='ready' WHERE id=?", (sid,))
+    return series_one(uid, sid)
 
 
 @app.post("/api/exercises")
 def add_exercise(body: NewExercise, user=Depends(current_user)):
+    """Nowa seria z jednym filmem pobranym z linku."""
     url = body.url.strip()
-    key = source_key(url)
-    dup = rows("SELECT id FROM exercises WHERE source_key=? AND user_id=?", (key, user["id"]))
-    if dup:
-        raise HTTPException(409, f"Ta seria jest już w Twojej bibliotece (id {dup[0]['id']})")
-    eid = run(
-        "INSERT INTO exercises(user_id, url, source_key, title, tags, created_at) VALUES(?,?,?,?,?,?)",
-        (user["id"], url, key, body.title.strip(), json.dumps(body.tags, ensure_ascii=False), time.time()),
-    )
-    return out(get_row(eid, user["id"]))
+    sid = run("INSERT INTO exercises(user_id, url, source_key, title, tags, status, created_at) VALUES(?,?,NULL,?,?,'ready',?)",
+              (user["id"], "", body.title.strip()[:200], json.dumps(body.tags, ensure_ascii=False), time.time()))
+    add_video_row(sid, user["id"], "", url, "queued", source_key(url))
+    return series_one(user["id"], sid)
 
 
 @app.get("/api/exercises")
 def list_exercises(user=Depends(current_user)):
-    return [out(r) for r in rows("SELECT * FROM exercises WHERE user_id=? ORDER BY id DESC", (user["id"],))]
+    return series_list(user["id"])
 
 
 @app.get("/api/exercises/{eid}")
 def get_exercise(eid: int, user=Depends(current_user)):
-    return out(get_row(eid, user["id"]))
+    return series_one(user["id"], eid)
 
 
 @app.patch("/api/exercises/{eid}")
@@ -635,7 +705,15 @@ def patch_exercise(eid: int, body: Patch, user=Depends(current_user)):
     get_row(eid, user["id"])
     data = body.model_dump(exclude_none=True)
     if "steps" in data:
-        steps = [{**s, "name": s["name"].strip()} for s in data["steps"] if s["name"].strip()]
+        valid = {v["id"] for v in rows("SELECT id FROM videos WHERE series_id=?", (eid,))}
+        steps = []
+        for s in data["steps"]:
+            if not s["name"].strip():
+                continue
+            s = {**s, "name": s["name"].strip()}
+            if s.get("video_id") not in valid:
+                s["video_id"] = s["start"] = s["end"] = None
+            steps.append(s)
         data["steps"] = json.dumps(steps, ensure_ascii=False)
     if "body" in data:
         data["body"] = json.dumps(sorted({r for r in data["body"] if r in REGIONS}))
@@ -644,32 +722,92 @@ def patch_exercise(eid: int, body: Patch, user=Depends(current_user)):
     if data:
         sets = ", ".join(f"{k}=?" for k in data)
         run(f"UPDATE exercises SET {sets} WHERE id=?", (*data.values(), eid))
-    return out(get_row(eid, user["id"]))
-
-
-@app.post("/api/exercises/{eid}/retry")
-def retry_exercise(eid: int, user=Depends(current_user)):
-    row = get_row(eid, user["id"])
-    if row["url"].startswith("upload:"):
-        if not (MEDIA / str(eid) / "upload.tmp").exists():
-            raise HTTPException(400, "Plik źródłowy nie jest już dostępny. Wgraj film ponownie.")
-        run("UPDATE exercises SET status='processing', error=NULL WHERE id=?", (eid,))
-    else:
-        run("UPDATE exercises SET status='queued', error=NULL WHERE id=?", (eid,))
-    return out(get_row(eid, user["id"]))
+    return series_one(user["id"], eid)
 
 
 @app.delete("/api/exercises/{eid}")
 def delete_exercise(eid: int, user=Depends(current_user)):
     get_row(eid, user["id"])
+    for v in rows("SELECT id FROM videos WHERE series_id=?", (eid,)):
+        shutil.rmtree(MEDIA / str(v["id"]), ignore_errors=True)
+    run("DELETE FROM videos WHERE series_id=?", (eid,))
     run("DELETE FROM exercises WHERE id=?", (eid,))
-    shutil.rmtree(MEDIA / str(eid), ignore_errors=True)
     return {"status": "ok"}
 
 
-class Done(BaseModel):
-    exercise_id: int
+# --- filmy w serii
 
+@app.post("/api/exercises/{eid}/video")
+async def attach_video_upload(eid: int, request: Request, title: str = "", user=Depends(current_user)):
+    """Dokłada wgrany film do istniejącej serii."""
+    uid = user["id"]
+    get_row(eid, uid)
+    too_big(request)
+    fname = unquote(request.headers.get("x-filename", ""))
+    vid = add_video_row(eid, uid, file_title(fname, title), f"upload:{fname[:200]}", "uploading")
+    dest = MEDIA / str(vid)
+    dest.mkdir(parents=True, exist_ok=True)
+    try:
+        await save_body(request, dest / "upload.tmp")
+    except BaseException:
+        run("DELETE FROM videos WHERE id=?", (vid,))
+        shutil.rmtree(dest, ignore_errors=True)
+        raise
+    run("UPDATE videos SET status='processing' WHERE id=?", (vid,))
+    return series_one(uid, eid)
+
+
+@app.post("/api/exercises/{eid}/video-link")
+def attach_video_link(eid: int, body: AttachLink, user=Depends(current_user)):
+    """Dokłada film pobrany z linku do istniejącej serii."""
+    uid = user["id"]
+    get_row(eid, uid)
+    url = body.url.strip()
+    key = source_key(url)
+    if rows("SELECT 1 FROM videos WHERE series_id=? AND source_key=?", (eid, key)):
+        raise HTTPException(409, "Ten film jest już w tej serii")
+    add_video_row(eid, uid, body.title.strip()[:200], url, "queued", key)
+    return series_one(uid, eid)
+
+
+@app.patch("/api/videos/{vid}")
+def rename_video(vid: int, body: VideoPatch, user=Depends(current_user)):
+    v = get_video(vid, user["id"])
+    run("UPDATE videos SET title=? WHERE id=?", (body.title.strip()[:200], vid))
+    return series_one(user["id"], v["series_id"])
+
+
+@app.delete("/api/videos/{vid}")
+def delete_video(vid: int, user=Depends(current_user)):
+    v = get_video(vid, user["id"])
+    drop_video_refs(v["series_id"], vid)
+    run("DELETE FROM videos WHERE id=?", (vid,))
+    shutil.rmtree(MEDIA / str(vid), ignore_errors=True)
+    return series_one(user["id"], v["series_id"])
+
+
+@app.post("/api/videos/{vid}/retry")
+def retry_video(vid: int, user=Depends(current_user)):
+    v = get_video(vid, user["id"])
+    if v["url"].startswith("upload:"):
+        if not (MEDIA / str(vid) / "upload.tmp").exists():
+            raise HTTPException(400, "Plik źródłowy nie jest już dostępny. Wgraj film ponownie.")
+        run("UPDATE videos SET status='processing', error=NULL WHERE id=?", (vid,))
+    else:
+        run("UPDATE videos SET status='queued', error=NULL WHERE id=?", (vid,))
+    return series_one(user["id"], v["series_id"])
+
+
+@app.get("/media/{vid}/{name}")
+def media(vid: int, name: str, user=Depends(current_user)):
+    get_video(vid, user["id"])
+    p = MEDIA / str(vid) / name
+    if Path(name).name != name or not p.is_file():
+        raise HTTPException(404, "Brak pliku")
+    return FileResponse(p)
+
+
+# --- historia
 
 @app.post("/api/history")
 def mark_done(body: Done, user=Depends(current_user)):
@@ -697,15 +835,6 @@ def delete_history(hid: int, user=Depends(current_user)):
         raise HTTPException(404, "Nie ma takiego wpisu")
     run("DELETE FROM history WHERE id=?", (hid,))
     return {"status": "ok"}
-
-
-@app.get("/media/{eid}/{name}")
-def media(eid: int, name: str, user=Depends(current_user)):
-    get_row(eid, user["id"])
-    p = MEDIA / str(eid) / name
-    if Path(name).name != name or not p.is_file():
-        raise HTTPException(404, "Brak pliku")
-    return FileResponse(p)
 
 
 app.mount("/", StaticFiles(directory=Path(__file__).parent / "static", html=True), name="ui")

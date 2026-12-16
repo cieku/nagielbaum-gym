@@ -69,15 +69,21 @@ button.danger{color:var(--err)}
 dialog{width:min(720px,100%);max-height:100dvh;border:0;border-radius:14px;padding:0;background:var(--bg);color:var(--ink)}
 dialog::backdrop{background:rgba(10,16,26,.6)}
 .sheet{padding:16px;display:grid;gap:12px}
-.sheet video{width:100%;max-height:50dvh;background:#000;border-radius:10px;position:sticky;top:0;z-index:2}
+#edPlayer{position:sticky;top:0;z-index:2;background:var(--bg);padding-bottom:6px}
+#edPlayer video{width:100%;max-height:38dvh;background:#000;border-radius:10px;display:block}
+#edVidLabel{color:var(--mut);font-size:.85rem}
+.vhead{display:flex;gap:10px;align-items:center}
+.vthumb{width:48px;height:60px;flex:none;border-radius:6px;overflow:hidden;background:var(--line)}
+.vthumb img{width:100%;height:100%;object-fit:cover;display:block}
+.vmeta{flex:1;min-width:0;display:grid;gap:2px}
 label{display:grid;gap:4px;font-weight:600;font-size:.92rem}
 .row{display:flex;gap:8px;flex-wrap:wrap}
 .row>*{flex:1}
 details{color:var(--mut);font-size:.92rem}
 details p{white-space:pre-wrap;margin:8px 0 0}
 .steps{display:grid;gap:8px}
-.step{display:grid;gap:6px;padding:10px;border:1px solid var(--line);border-radius:10px;background:var(--card)}
-.step input,.step select{padding:8px 10px}
+.step,.vrow{display:grid;gap:6px;padding:10px;border:1px solid var(--line);border-radius:10px;background:var(--card)}
+.step input,.step select,.vrow input{padding:8px 10px}
 .spec{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
 .spec .t{width:5rem;flex:none}
 .spec .lbl{color:var(--mut);font-size:.85rem}
@@ -188,13 +194,24 @@ async function api(path, opts = {}) {
 }
 
 async function load() {
+  const sig = x => x ? x.videos.map(v => v.id + ':' + v.status).join() : '';
+  const before = sig(items.find(x => x.id === openId));
   [items, hist] = await Promise.all([api('/api/exercises'), api('/api/history')]);
   render();
+  if (openId != null && sig(items.find(x => x.id === openId)) !== before) {  // zmienił się stan filmów w otwartym edytorze
+    renderVideos();
+    renderSteps();
+    const f = cur()?.videos.find(v => v.video_url);
+    if (f && !$('#edVid')?.dataset.vid) loadInPlayer(f);
+  }
   clearTimeout(timer);
-  if (items.some(i => !['ready', 'error'].includes(i.status))) timer = setTimeout(load, 3000);
+  if (items.some(i => i.videos.some(v => !['ready', 'error'].includes(v.status)))) timer = setTimeout(load, 3000);
 }
 
 const dur = s => s ? `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}` : '';
+
+const vBusy = v => v.status === 'processing' ? 'Przetwarzanie…' : v.status === 'uploading' ? 'Wysyłanie…' : 'Pobieranie…';
+const cur = () => items.find(x => x.id === openId);
 
 function render() {
   const q = $('#search').value.trim().toLowerCase();
@@ -204,60 +221,104 @@ function render() {
   const list = items.filter(i => (!tag || i.tags.includes(tag)) && matchBody(i) &&
     (!q || (i.title + ' ' + i.steps.map(s => s.name).join(' ') + ' ' + i.tags.join(' ')).toLowerCase().includes(q)));
   $('#grid').innerHTML = list.length ? list.map(i => {
-    const busy = i.status === 'processing' ? 'Przetwarzanie…' : i.status === 'uploading' ? 'Wysyłanie…' : 'Pobieranie…';
-    const state = i.status === 'ready' ? [count(i.steps.length), dur(i.duration)].filter(Boolean).join(' · ')
-      : i.status === 'error' ? '<span class="err">Błąd</span>' : busy;
-    const thumb = i.thumb_url ? `<img src="${i.thumb_url}" alt="" loading="lazy">` : (i.status === 'error' ? 'Nie udało się dodać filmu' : i.status === 'ready' ? 'Bez filmu' : busy);
+    const vs = i.videos, busy = vs.find(v => !['ready', 'error'].includes(v.status)), bad = vs.find(v => v.status === 'error');
+    const state = [count(i.steps.length), vs.length ? `${vs.length} ${plural(vs.length, ['film', 'filmy', 'filmów'])}` : ''].filter(Boolean).join(' · ');
+    const flag = busy ? `<small>${vBusy(busy)}</small>` : bad ? '<small class="err">Błąd filmu</small>' : '';
+    const tv = vs.find(v => v.thumb_url);
+    const thumb = tv ? `<img src="${tv.thumb_url}" alt="" loading="lazy">` : busy ? vBusy(busy) : bad ? 'Nie udało się dodać filmu' : 'Bez filmu';
     return `<button class="card" data-id="${i.id}"><div class="thumb">${thumb}</div>
-      <div class="meta"><b>${esc(i.title || 'Bez nazwy')}</b><small>${state}</small>${bpLine(i)}</div></button>`;
-  }).join('') : `<div class="empty">${items.length ? 'Brak ćwiczeń pasujących do filtra.' : 'Biblioteka jest pusta. Wklej link do filmu, żeby dodać pierwszą serię ćwiczeń.'}</div>`;
+      <div class="meta"><b>${esc(i.title || 'Bez nazwy')}</b><small>${state}</small>${flag}${bpLine(i)}</div></button>`;
+  }).join('') : `<div class="empty">${items.length ? 'Brak serii pasujących do filtra.' : 'Biblioteka jest pusta. Kliknij „Dodaj serię”, żeby zacząć.'}</div>`;
 }
 
 function openSheet(id) {
   const i = items.find(x => x.id === id);
   if (!i) return;
   openId = id;
-  const ready = i.status === 'ready';
   $('#sheet').innerHTML = `
-    ${ready ? (i.video_url ? `<video src="${i.video_url}" poster="${i.thumb_url || ''}" controls loop playsinline></video>` : '<div class="row" style="align-items:center"><span style="color:var(--mut)">Seria bez filmu.</span><button id="addVideo" type="button" class="primary" style="flex:none">Dodaj film</button></div>')
-      : i.status === 'error' ? `<p class="err">${esc(i.error)}</p><button id="retry" class="primary">Spróbuj ponownie</button>`
-      : '<p>Film jest w trakcie przygotowania. Możesz już uzupełnić nazwę i ćwiczenia.</p>'}
+    <div id="edPlayer" hidden><video id="edVid" controls loop playsinline></video><small id="edVidLabel"></small></div>
     <label>Nazwa serii<input id="fTitle" value="${esc(i.title)}"></label>
     <label>Tagi (po przecinku)<input id="fTags" value="${esc(i.tags.join(', '))}"></label>
     <div class="steps"><b>Partie ciała</b><div id="bpEdit"></div></div>
+    <div class="steps"><b>Filmy w serii</b><div class="steps" id="vidList"></div>
+      <button id="addVideo" type="button">Dodaj film</button></div>
     <div class="steps"><b>Ćwiczenia w serii</b><div class="steps" id="stepList"></div><button id="addStep" type="button">Dodaj ćwiczenie</button></div>
     <label>Notatki<textarea id="fNotes" rows="2">${esc(i.notes)}</textarea></label>
-    ${i.source_description ? `<details><summary>Opis z Instagrama${i.uploader ? ' (' + esc(i.uploader) + ')' : ''}</summary><p>${esc(i.source_description)}</p></details>` : ''}
     <div class="row">
       <button id="save" class="primary">Zapisz zmiany</button>
       <button id="close">Zamknij</button>
       <button id="del" class="danger">Usuń serię</button>
-    </div>
-    <a href="${esc(i.url)}" target="_blank" rel="noopener">Otwórz oryginał</a>`;
-  hasVideo = !!i.video_url;
+    </div>`;
   draft = i.steps.map(s => ({...s}));
+  renderVideos();
   renderSteps();
   draftBody = [...(i.body || [])];
   $('#bpEdit').innerHTML = bodyPicker();
   paintPicker($('#bpEdit'), new Set(draftBody));
-  $('#dlg').showModal();
+  const first = i.videos.find(v => v.video_url);
+  if (first) loadInPlayer(first);
+  if (!$('#dlg').open) $('#dlg').showModal();
 }
 
-let draft = [], hasVideo = true;
+let draft = [];
+
+// odtwarzacz w edytorze: pokazuje film wybranego ćwiczenia
+function loadInPlayer(v, play = false) {
+  const p = $('#edVid');
+  if (!p || !v || !v.video_url) return;
+  $('#edPlayer').hidden = false;
+  if (p.dataset.vid !== String(v.id)) {
+    stopLoop(p);
+    p.dataset.vid = v.id;
+    p.src = v.video_url;
+    p.poster = v.thumb_url || '';
+  }
+  $('#edVidLabel').textContent = `Film w odtwarzaczu: ${v.title || 'Bez nazwy'}`;
+  if (play) p.play().catch(() => {});
+}
+function syncPlayer(n) {
+  const i = cur(), s = draft[n], v = i && s && i.videos.find(x => x.id === s.video_id);
+  if (v) loadInPlayer(v);
+}
+
+function renderVideos() {
+  const i = cur();
+  if (!i) return;
+  $('#vidList').innerHTML = i.videos.length ? i.videos.map(v => `<div class="vrow" data-vid="${v.id}">
+    <div class="vhead">
+      <div class="vthumb">${v.thumb_url ? `<img src="${v.thumb_url}" alt="">` : ''}</div>
+      <div class="vmeta"><input class="vTitle" value="${esc(v.title)}" placeholder="Nazwa filmu" aria-label="Nazwa filmu">
+        <small>${v.status === 'ready' ? dur(v.duration) : v.status === 'error' ? `<span class="err">${esc(v.error)}</span>` : vBusy(v)}</small></div>
+    </div>
+    <div class="spec">
+      ${v.video_url ? '<button type="button" data-act="vplay">Odtwórz</button>' : ''}
+      ${v.status === 'error' ? '<button type="button" data-act="vretry">Ponów</button>' : ''}
+      ${v.link ? `<a href="${esc(v.link)}" target="_blank" rel="noopener">Oryginał</a>` : ''}
+      <button type="button" class="danger" data-act="vdel">Usuń</button>
+    </div>
+    ${v.source_description ? `<details><summary>Opis z Instagrama${v.uploader ? ' (' + esc(v.uploader) + ')' : ''}</summary><p>${esc(v.source_description)}</p></details>` : ''}
+  </div>`).join('') : '<small style="color:var(--mut)">Brak filmów. Dodaj film albo zostaw serię bez filmów.</small>';
+}
 
 function renderSteps() {
-  $('#stepList').innerHTML = draft.map((s, n) => `<div class="step" data-n="${n}">
+  const vids = cur()?.videos || [];
+  $('#stepList').innerHTML = draft.map((s, n) => {
+    const v = vids.find(x => x.id === s.video_id);
+    return `<div class="step" data-n="${n}">
     <input class="sName" value="${esc(s.name)}" placeholder="Nazwa ćwiczenia" aria-label="Nazwa ćwiczenia ${n + 1}">
     <div class="spec">
       <input class="n sSets" type="number" min="1" value="${s.sets}" aria-label="Liczba serii">
       <span>×</span>
       <input class="n sVal" type="number" min="1" value="${s.value}" aria-label="Powtórzenia lub sekundy">
-      <select class="sType" aria-label="Jednostka">${Object.entries(UNIT).map(([k, v]) => `<option value="${k}" ${k === s.type ? 'selected' : ''}>${v}</option>`).join('')}</select>
+      <select class="sType" aria-label="Jednostka">${Object.entries(UNIT).map(([k, u]) => `<option value="${k}" ${k === s.type ? 'selected' : ''}>${u}</option>`).join('')}</select>
       <button type="button" data-act="up" aria-label="Przenieś wyżej">▲</button>
       <button type="button" data-act="down" aria-label="Przenieś niżej">▼</button>
       <button type="button" data-act="rm" class="danger" aria-label="Usuń ćwiczenie">✕</button>
     </div>
-    ${hasVideo ? `<div class="spec">
+    ${vids.length ? `<div class="spec"><span class="lbl">Film</span>
+      <select class="sVid" aria-label="Film do ćwiczenia ${n + 1}"><option value="">— bez filmu —</option>${vids.map(x =>
+        `<option value="${x.id}" ${x.id === s.video_id ? 'selected' : ''}>${esc(x.title || 'Bez nazwy')}${x.video_url ? '' : ' (niegotowy)'}</option>`).join('')}</select></div>` : ''}
+    ${v ? `<div class="spec">
       <span class="lbl">Fragment filmu</span>
       <input class="t sFrom" value="${fmtT(s.start)}" placeholder="od" inputmode="decimal" aria-label="Początek fragmentu w filmie">
       <span>–</span>
@@ -265,13 +326,25 @@ function renderSteps() {
       <button type="button" data-act="from">Początek = teraz</button>
       <button type="button" data-act="to">Koniec = teraz</button>
       <button type="button" data-act="preview">Podgląd</button>
-    </div>` : ''}</div>`).join('');
+    </div>` : ''}</div>`;
+  }).join('');
+}
+
+function replaceSeries(s) {
+  const k = items.findIndex(x => x.id === s.id);
+  if (k >= 0) items[k] = s;
+  render();
 }
 
 $('#sheet').addEventListener('input', e => {
-  const row = e.target.closest('.step');
+  const row = e.target.closest('.step[data-n]');
   if (!row) return;
-  const s = draft[+row.dataset.n];
+  const n = +row.dataset.n, s = draft[n];
+  const vs = row.querySelector('.sVid');
+  if (vs) {
+    const nv = vs.value ? +vs.value : null;
+    if (nv !== s.video_id) { s.video_id = nv; s.start = s.end = null; renderSteps(); syncPlayer(n); return; }
+  }
   s.name = row.querySelector('.sName').value;
   s.sets = Math.max(1, +row.querySelector('.sSets').value || 1);
   s.value = Math.max(1, +row.querySelector('.sVal').value || 1);
@@ -280,31 +353,66 @@ $('#sheet').addEventListener('input', e => {
   if (from && to) { s.start = parseT(from.value); s.end = parseT(to.value); }
 });
 
+$('#sheet').addEventListener('focusin', e => {
+  const row = e.target.closest('.step[data-n]');
+  if (row && e.target.tagName !== 'BUTTON') syncPlayer(+row.dataset.n);
+});
+
+$('#sheet').addEventListener('change', async e => {
+  if (!e.target.classList.contains('vTitle')) return;
+  try {
+    const vid = +e.target.closest('.vrow').dataset.vid;
+    replaceSeries(await api(`/api/videos/${vid}`, {method: 'PATCH', body: JSON.stringify({title: e.target.value})}));
+    renderSteps();
+  } catch (err) { alert(err.message); }
+});
+
 $('#sheet').addEventListener('click', async e => {
   const b = e.target.closest('button');
   if (!b) return;
   try {
-    const row = b.closest('.step'), n = row ? +row.dataset.n : -1;
-    if (b.dataset.act === 'rm') { draft.splice(n, 1); renderSteps(); }
-    if (b.dataset.act === 'up' && n > 0) { [draft[n - 1], draft[n]] = [draft[n], draft[n - 1]]; renderSteps(); }
-    if (b.dataset.act === 'down' && n < draft.length - 1) { [draft[n + 1], draft[n]] = [draft[n], draft[n + 1]]; renderSteps(); }
+    const row = b.closest('.step[data-n]'), n = row ? +row.dataset.n : -1;
+    const vrow = b.closest('.vrow'), vid = vrow ? +vrow.dataset.vid : null;
+    const act = b.dataset.act, p = $('#edVid');
+    if (act === 'rm') { draft.splice(n, 1); renderSteps(); }
+    if (act === 'up' && n > 0) { [draft[n - 1], draft[n]] = [draft[n], draft[n - 1]]; renderSteps(); }
+    if (act === 'down' && n < draft.length - 1) { [draft[n + 1], draft[n]] = [draft[n], draft[n + 1]]; renderSteps(); }
     if (b.id === 'addStep') {
-      draft.push({name: '', type: 'reps', sets: 1, value: 10});
+      const vids = cur().videos, last = draft[draft.length - 1];
+      draft.push({name: '', type: 'reps', sets: 1, value: 10, video_id: last ? last.video_id : (vids[0]?.id ?? null)});
       renderSteps();
       $('#stepList').lastElementChild.querySelector('.sName').focus();
     }
-    const vid = $('#sheet video');
-    if (b.dataset.act === 'from' && vid) { draft[n].start = +vid.currentTime.toFixed(1); renderSteps(); }
-    if (b.dataset.act === 'to' && vid) { draft[n].end = +vid.currentTime.toFixed(1); renderSteps(); }
-    if (b.dataset.act === 'preview' && vid) {
-      const a = draft[n].start ?? 0;
-      loopRange(vid, a, draft[n].end > a ? draft[n].end : null);
+    if (['from', 'to', 'preview'].includes(act) && n >= 0) {
+      const s = draft[n], v = cur().videos.find(x => x.id === s.video_id);
+      if (v && p) {
+        const same = p.dataset.vid === String(v.id);
+        loadInPlayer(v);
+        if (act === 'preview') { const a = s.start ?? 0; loopRange(p, a, s.end > a ? s.end : null); }
+        else if (same) { s[act === 'from' ? 'start' : 'end'] = +p.currentTime.toFixed(1); renderSteps(); }
+        else alert('Włączyłem w odtwarzaczu film tego ćwiczenia. Ustaw czas i kliknij ponownie.');
+      }
+    }
+    if (act === 'vplay') {
+      const v = cur().videos.find(x => x.id === vid);
+      if (v && p) { stopLoop(p); p.loop = true; loadInPlayer(v, true); }
+    }
+    if (act === 'vdel' && confirm('Usunąć ten film z serii? Ćwiczenia, które z niego korzystają, zostaną bez filmu.')) {
+      await saveDraft();
+      await api(`/api/videos/${vid}`, {method: 'DELETE'});
+      await load();
+      openSheet(openId);
+    }
+    if (act === 'vretry') {
+      await saveDraft();
+      await api(`/api/videos/${vid}/retry`, {method: 'POST'});
+      await load();
+      openSheet(openId);
     }
     if (b.id === 'addVideo') { await saveDraft(); await load(); openAdd(openId); }
     if (b.id === 'close') $('#dlg').close();
-    if (b.id === 'retry') { await api(`/api/exercises/${openId}/retry`, {method: 'POST'}); $('#dlg').close(); await load(); }
     if (b.id === 'save') { await saveDraft(); $('#dlg').close(); await load(); }
-    if (b.id === 'del' && confirm('Usunąć tę serię razem z filmem?')) {
+    if (b.id === 'del' && confirm('Usunąć tę serię razem z filmami?')) {
       await api(`/api/exercises/${openId}`, {method: 'DELETE'}); $('#dlg').close(); await load();
     }
   } catch (err) { alert(err.message); }
@@ -312,7 +420,7 @@ $('#sheet').addEventListener('click', async e => {
 
 $('#dlg').addEventListener('click', e => { if (e.target === $('#dlg')) $('#dlg').close(); });
 $('#dlg').addEventListener('close', () => {
-  const v = $('#sheet video');
+  const v = $('#edVid');
   if (v) stopLoop(v);
   $('#sheet').innerHTML = '';
   openId = null;
@@ -388,9 +496,9 @@ async function openWorkout(id) {
   if (!it || !it.steps.length) { alert('Dodaj do serii przynajmniej jedno ćwiczenie.'); return; }
   Object.assign(W, {it, si: 0, set: 1, state: 'idle'});
   const v = $('#woVid');
-  if (it.video_url) v.src = it.video_url; else v.removeAttribute('src');
-  v.hidden = !it.video_url;
-  $('#woSound').hidden = !it.video_url;
+  v.dataset.vid = '';
+  v.removeAttribute('src');
+  v.hidden = true;
   v.muted = true;
   $('#woSound').textContent = 'Dźwięk: wył.';
   $('#wo').showModal();
@@ -415,8 +523,14 @@ function showStep() {
   $('#woBar').parentElement.hidden = s.type !== 'time';
   $('#woMain').disabled = false;
   $('#woMain').textContent = s.type === 'time' ? 'Start' : 'Zrobione';
-  const a = s.start ?? 0;
-  if (W.it.video_url) loopRange(v, a, s.end > a ? s.end : null);
+  const vid = W.it.videos.find(x => x.id === s.video_id && x.video_url);
+  v.hidden = !vid;
+  $('#woSound').hidden = !vid;
+  if (vid) {
+    if (v.dataset.vid !== String(vid.id)) { v.dataset.vid = vid.id; v.src = vid.video_url; }
+    const a = s.start ?? 0;
+    loopRange(v, a, s.end > a ? s.end : null);
+  } else { stopLoop(v); v.pause(); }
 }
 
 function startTimer(s) {
@@ -456,6 +570,8 @@ function finishWorkout() {
   W.state = 'done';
   const v = $('#woVid');
   stopLoop(v); v.pause();
+  v.hidden = true;
+  $('#woSound').hidden = true;
   $('#woSegs').innerHTML = W.it.steps.map(() => '<i class="on"></i>').join('');
   $('#woCount').textContent = '';
   $('#woName').textContent = 'Seria ukończona';
@@ -514,8 +630,9 @@ $('#wo').addEventListener('close', () => {
 function openMenu(id) {
   const i = items.find(x => x.id === id);
   if (!i) return;
-  const can = i.status === 'ready' && i.steps.length > 0;
-  const hint = i.status !== 'ready' ? 'Film nie jest jeszcze gotowy.' : 'Żeby zacząć, dodaj ćwiczenia w edycji.';
+  const notReady = i.steps.some(s => s.video_id && i.videos.find(v => v.id === s.video_id)?.status !== 'ready');
+  const can = i.steps.length > 0 && !notReady;
+  const hint = !i.steps.length ? 'Żeby zacząć, dodaj ćwiczenia w edycji.' : 'Filmy do ćwiczeń nie są jeszcze gotowe.';
   $('#menuSheet').innerHTML = `<h2 style="margin:0;font-size:1.2rem">${esc(i.title || 'Bez nazwy')}</h2>
     <small style="color:var(--mut)">${doneInfo(id)}</small>
     <button class="primary" data-go="start" ${can ? '' : 'disabled'}>Rozpocznij ćwiczenie</button>
@@ -829,7 +946,7 @@ function renderAdd() {
       `<button type="button" class="chip" data-mode="${k}" aria-pressed="${k === addMode}">${v}</button>`).join('')}</div>
     <form class="steps">
       ${fields}
-      ${attach ? '' : `<label>Nazwa serii${addMode === 'blank' ? '' : ' (opcjonalnie)'}<input id="aTitle" ${addMode === 'blank' ? 'required' : ''}></label>`}
+      <label>${attach ? 'Nazwa filmu (opcjonalnie)' : 'Nazwa serii' + (addMode === 'blank' ? '' : ' (opcjonalnie)')}<input id="aTitle" ${!attach && addMode === 'blank' ? 'required' : ''}></label>
       <div id="aMsg" class="err" role="alert"></div>
       <div class="row"><button class="primary" id="aGo">${{upload: 'Wgraj', link: 'Pobierz', blank: 'Utwórz'}[addMode]}</button>
         <button type="button" id="aCancel">Anuluj</button></div>
@@ -903,12 +1020,12 @@ $('#addSheet').addEventListener('submit', async e => {
       made = await api('/api/exercises/blank', {method: 'POST', body: JSON.stringify({title})});
     } else {
       made = await uploadFile($('#aFile').files[0],
-        attach ? `/api/exercises/${target}/video` : `/api/exercises/upload?title=${encodeURIComponent(title)}`);
+        attach ? `/api/exercises/${target}/video?title=${encodeURIComponent(title)}` : `/api/exercises/upload?title=${encodeURIComponent(title)}`);
     }
     $('#add').close();
-    if (attach) $('#dlg').close();
     await load();
-    if (addMode === 'blank') openSheet(made.id);
+    if (attach) openSheet(target);
+    else if (addMode === 'blank') openSheet(made.id);
   } catch (err) { msg.textContent = err.message; go.disabled = false; }
 });
 
